@@ -72,6 +72,19 @@ QEMU, and display the following console output:
 
 Exit QEMU by pressing :kbd:`CTRL+A` :kbd:`x`.
 
+Running the Kernel at EL2
+=========================
+
+The ``qemu_cortex_a53/qemu_cortex_a53/el2`` variant keeps the Zephyr kernel at Non-secure EL2
+(:kconfig:option:`CONFIG_ARM64_KERNEL_EL2`). QEMU starts the image at EL2 with virtualization
+enabled and without secure firmware, so PSCI is reached through SMC:
+
+.. zephyr-app-commands::
+   :zephyr-app: samples/hello_world
+   :host-os: unix
+   :board: qemu_cortex_a53/qemu_cortex_a53/el2
+   :goals: run
+
 Debugging
 =========
 
