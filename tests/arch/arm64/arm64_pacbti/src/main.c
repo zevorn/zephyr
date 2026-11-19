@@ -28,17 +28,85 @@ static void assert_pac_support(void)
 	zassert_true((pauth_api != 0) || (pauth_apa != 0),
 		     "PAC hardware support required when CONFIG_ARM_PAC=y");
 
-	/* Check that PAC is actually enabled in SCTLR_EL1 */
-	uint64_t sctlr = read_sctlr_el1();
+	/* Check the control register for the kernel's exception level. */
+	uint64_t sctlr = IS_ENABLED(CONFIG_ARM64_KERNEL_EL2) ? read_sctlr_el2() : read_sctlr_el1();
 	bool pac_enabled = (sctlr & SCTLR_EnIA_BIT) != 0;
 
-	zassert_true(pac_enabled, "PAC must be enabled in SCTLR_EL1.EnIA when CONFIG_ARM_PAC=y");
+	zassert_true(pac_enabled, "PAC must be enabled in SCTLR.EnIA when CONFIG_ARM_PAC=y");
 }
 
 ZTEST(arm64_pacbti, test_pac_detection)
 {
 	assert_pac_support();
 }
+
+#if !defined(CONFIG_ARM_PAC_PER_THREAD)
+ZTEST(arm64_pacbti, test_boot_pac_key_is_not_fixed)
+{
+	uint64_t lo = read_apiakeylo_el1();
+	uint64_t hi = read_apiakeyhi_el1();
+
+	assert_pac_support();
+	zassert_true(lo != 0x0123456789ABCDEFULL ||
+		     hi != 0xFEDCBA9876543210ULL,
+		     "the EL2 kernel booted with the fixed public APIA key");
+}
+#endif
+
+#if defined(CONFIG_SMP) && (CONFIG_MP_MAX_NUM_CPUS > 1) && \
+	!defined(CONFIG_ARM_PAC_PER_THREAD)
+struct pac_cpu_keys {
+	uint64_t lo;
+	uint64_t hi;
+	unsigned int cpu;
+};
+
+static struct pac_cpu_keys cpu_keys[2];
+
+static void pac_key_reader(void *p1, void *p2, void *p3)
+{
+	size_t index = (size_t)p1;
+
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+	cpu_keys[index].cpu = arch_curr_cpu()->id;
+	cpu_keys[index].lo = read_apiakeylo_el1();
+	cpu_keys[index].hi = read_apiakeyhi_el1();
+}
+
+ZTEST(arm64_pacbti, test_boot_pac_key_is_shared_across_cpus)
+{
+	static K_THREAD_STACK_DEFINE(stack0, 1024);
+	static K_THREAD_STACK_DEFINE(stack1, 1024);
+	static struct k_thread thread0;
+	static struct k_thread thread1;
+
+	assert_pac_support();
+
+	k_thread_create(&thread0, stack0, K_THREAD_STACK_SIZEOF(stack0),
+			pac_key_reader, (void *)0U, NULL, NULL,
+			K_PRIO_PREEMPT(1), 0, K_FOREVER);
+	zassert_ok(k_thread_cpu_pin(&thread0, 0));
+	k_thread_start(&thread0);
+	k_thread_create(&thread1, stack1, K_THREAD_STACK_SIZEOF(stack1),
+			pac_key_reader, (void *)1U, NULL, NULL,
+			K_PRIO_PREEMPT(1), 0, K_FOREVER);
+	zassert_ok(k_thread_cpu_pin(&thread1, 1));
+	k_thread_start(&thread1);
+	zassert_ok(k_thread_join(&thread0, K_FOREVER));
+	zassert_ok(k_thread_join(&thread1, K_FOREVER));
+
+	zassert_equal(cpu_keys[0].cpu, 0U);
+	zassert_equal(cpu_keys[1].cpu, 1U);
+	zassert_true(cpu_keys[0].lo != 0x0123456789ABCDEFULL ||
+		     cpu_keys[0].hi != 0xFEDCBA9876543210ULL,
+		     "CPU0 uses the fixed public APIA key");
+	zassert_equal(cpu_keys[1].lo, cpu_keys[0].lo,
+		      "secondary CPU regenerated the APIA key low half");
+	zassert_equal(cpu_keys[1].hi, cpu_keys[0].hi,
+		      "secondary CPU regenerated the APIA key high half");
+}
+#endif
 
 static void assert_bti_support(void)
 {
@@ -52,15 +120,17 @@ static void assert_bti_support(void)
 
 	zassert_true(bti != 0, "BTI hardware support required when CONFIG_ARM_BTI=y");
 
-	/* Check that BTI is actually enabled in SCTLR_EL1 */
-	uint64_t sctlr = read_sctlr_el1();
+	/* Non-VHE EL2 only uses BT1; EL1 also protects its EL0 regime. */
+	uint64_t sctlr = IS_ENABLED(CONFIG_ARM64_KERNEL_EL2) ? read_sctlr_el2() : read_sctlr_el1();
 	bool bti0_enabled = (sctlr & SCTLR_BT0_BIT) != 0;
 	bool bti1_enabled = (sctlr & SCTLR_BT1_BIT) != 0;
 
-	zassert_true(bti0_enabled,
-		     "BTI must be enabled in SCTLR_EL1.BT0 for EL0 when CONFIG_ARM_BTI=y");
+	if (!IS_ENABLED(CONFIG_ARM64_KERNEL_EL2)) {
+		zassert_true(bti0_enabled,
+			     "BTI must be enabled in SCTLR_EL1.BT0 for EL0 when CONFIG_ARM_BTI=y");
+	}
 	zassert_true(bti1_enabled,
-		     "BTI must be enabled in SCTLR_EL1.BT1 for EL1 when CONFIG_ARM_BTI=y");
+		     "BTI must be enabled in SCTLR.BT1 for the kernel when CONFIG_ARM_BTI=y");
 }
 
 ZTEST(arm64_pacbti, test_bti_detection)
