@@ -3,6 +3,12 @@
 
 if BOARD_QEMU_CORTEX_A53
 
+configdefault ARMV8_A_NS
+	default y if ARM64_KERNEL_EL2
+
+configdefault GIC_SINGLE_SECURITY_STATE
+	default y if ARM64_KERNEL_EL2
+
 config BUILD_OUTPUT_BIN
 	default y
 

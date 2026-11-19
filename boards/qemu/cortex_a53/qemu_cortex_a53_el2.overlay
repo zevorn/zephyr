@@ -1,0 +1,14 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * QEMU enters the Cortex-A53 image at EL2 without secure firmware and
+ * provides PSCI through SMC.
+ */
+
+/ {
+	psci {
+		method = "smc";
+	};
+};
