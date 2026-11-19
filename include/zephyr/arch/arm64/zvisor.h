@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <zephyr/sys/util_macro.h>
 #include <zephyr/toolchain.h>
 
 #ifdef __cplusplus
@@ -23,11 +24,50 @@ extern "C" {
 
 /** @cond INTERNAL_HIDDEN */
 
-#if defined(CONFIG_ARM64_STAGE2)
+/*
+ * The Stage-2 geometry stays visible when the MMU and Stage-2 support are
+ * disabled, so its Kconfig inputs can be absent.  Fall back to the 4 KiB
+ * granule and the default 40-bit physical address range in that case.
+ */
+#if defined(CONFIG_MMU_PAGE_SIZE)
+#define ARM64_STAGE2_PAGE_SIZE CONFIG_MMU_PAGE_SIZE
+#else
+#define ARM64_STAGE2_PAGE_SIZE 4096U
+#endif
 
-/** Number of entries in a 4 KiB Stage-2 translation table. */
+#if defined(CONFIG_ARM64_PA_BITS)
+#define ARM64_STAGE2_PA_BITS CONFIG_ARM64_PA_BITS
+#else
+#define ARM64_STAGE2_PA_BITS 40
+#endif
+
+/** Number of entries in a Stage-2 translation table. */
 #define ARM64_STAGE2_XLAT_ENTRIES \
-	(CONFIG_MMU_PAGE_SIZE / sizeof(uint64_t))
+	(ARM64_STAGE2_PAGE_SIZE / sizeof(uint64_t))
+
+/*
+ * Stage-2 root geometry for the 4 KiB granule.
+ *
+ * A level-zero Stage-2 root is only permitted when the input address range is
+ * at least 44 bits. Smaller sizes start at level one, where the 40- and 42-bit
+ * ranges concatenate two and eight root tables respectively. Each concatenated
+ * table covers 512 GiB of the input address space.
+ */
+#if (ARM64_STAGE2_PA_BITS >= 44)
+#define ARM64_STAGE2_BASE_XLAT_LEVEL 0U
+#define ARM64_STAGE2_ROOT_TABLES 1U
+#elif (ARM64_STAGE2_PA_BITS >= 31)
+#define ARM64_STAGE2_BASE_XLAT_LEVEL 1U
+#define ARM64_STAGE2_ROOT_TABLES \
+	((ARM64_STAGE2_PA_BITS > 39) ? BIT(ARM64_STAGE2_PA_BITS - 39) : 1U)
+#else
+#define ARM64_STAGE2_BASE_XLAT_LEVEL 2U
+#define ARM64_STAGE2_ROOT_TABLES 1U
+#endif
+
+/** Alignment of the Stage-2 root table set. */
+#define ARM64_STAGE2_ROOT_ALIGN \
+	((size_t)ARM64_STAGE2_ROOT_TABLES * ARM64_STAGE2_PAGE_SIZE)
 
 /**
  * Static ARM64 Stage-2 translation context.
@@ -46,17 +86,20 @@ struct arm64_stage2 {
 
 /** Define page-table storage for a Stage-2 context. */
 #define ARM64_STAGE2_TABLES_DEFINE(name, count) \
-	static uint64_t name[count][ARM64_STAGE2_XLAT_ENTRIES] __aligned(CONFIG_MMU_PAGE_SIZE)
+	static uint64_t name[count][ARM64_STAGE2_XLAT_ENTRIES] \
+		__aligned(ARM64_STAGE2_ROOT_ALIGN)
 
 /** Define a Stage-2 context with its own page-table storage. */
 #define ARM64_STAGE2_DEFINE(name, count)                       \
 	ARM64_STAGE2_TABLES_DEFINE(name##_tables, count);      \
 	static struct arm64_stage2 name = {                    \
-		.tables = name##_tables,                       \
+		.vmid = 0U,                                    \
+		.vmid_bits = 0U,                               \
+		.finished = false,                             \
+		.table_used = 0U,                             \
 		.table_cap = (count),                     \
+		.tables = name##_tables,                       \
 	}
-
-#endif /* CONFIG_ARM64_STAGE2 */
 
 /** @endcond */
 
