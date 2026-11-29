@@ -43,6 +43,15 @@ config GIC_SINGLE_SECURITY_STATE
 	  Some ARM Cortex-family processors only supports single security
 	  state. Others must set it from EL3 to operate in single-security mode.
 
+config GIC_V3_EOI_MODE
+	bool "GICv3 split EOI mode"
+	depends on GIC_V3 && ARM64
+	help
+	  Configure ICC_CTLR_EL1.EOImode so priority drop and interrupt
+	  deactivation are separate. Deactivation then always writes
+	  ICC_DIR_EL1 after ICC_EOIR1_EL1 instead of reading ICC_CTLR_EL1 on
+	  every end-of-interrupt.
+
 config GIC_V3_RDIST_MATCHING_AFF0_ONLY
 	bool
 	depends on GIC_V3

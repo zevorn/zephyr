@@ -207,6 +207,7 @@
 #define ICC_IAR1_EL1		S3_0_C12_C12_0
 #define ICC_EOIR0_EL1		S3_0_C12_C8_1
 #define ICC_EOIR1_EL1		S3_0_C12_C12_1
+#define ICC_DIR_EL1		S3_0_C12_C11_1
 #define ICC_SGI0R_EL1		S3_0_C12_C11_7
 
 /* register constants */
@@ -214,6 +215,7 @@
 #define ICC_SRE_ELx_DFB_BIT	BIT(1)
 #define ICC_SRE_ELx_DIB_BIT	BIT(2)
 #define ICC_SRE_ELx_EN_BIT	BIT(3) /**< ICC SRE Enable */
+#define ICC_CTLR_EL1_EOI_MODE	BIT(1)
 #define ICC_CTLR_EL1_RSS	BIT(18)
 
 /* ICC SGI macros */

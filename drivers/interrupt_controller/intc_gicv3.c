@@ -407,6 +407,10 @@ void arm_gic_eoi(unsigned int intid)
 
 	/* (AP -> Pending) Or (Active -> Inactive) or (AP to AP) nested case */
 	write_sysreg(intid, ICC_EOIR1_EL1);
+#ifdef CONFIG_GIC_V3_EOI_MODE
+	/* EOImode=1 leaves deactivation to software. */
+	write_sysreg(intid, ICC_DIR_EL1);
+#endif
 }
 
 bool gicv3_rss_supported(void)
@@ -655,6 +659,19 @@ static void gicv3_cpuif_init(void)
 	}
 
 	write_sysreg(GIC_IDLE_PRIO, ICC_PMR_EL1);
+
+#ifdef CONFIG_ARM64
+	{
+		uint64_t ctlr = read_sysreg(ICC_CTLR_EL1);
+
+		/* Match the compiled EOI path regardless of the firmware's mode. */
+		ctlr &= ~ICC_CTLR_EL1_EOI_MODE;
+		if (IS_ENABLED(CONFIG_GIC_V3_EOI_MODE)) {
+			ctlr |= ICC_CTLR_EL1_EOI_MODE;
+		}
+		write_sysreg(ctlr, ICC_CTLR_EL1);
+	}
+#endif
 
 	/* Allow group1 interrupts */
 	write_sysreg(1, ICC_IGRPEN1_EL1);
