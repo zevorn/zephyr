@@ -311,6 +311,9 @@
 /* GICD_TYPER.ESPI [8] */
 #define GICD_TYPER_ESPI_MASK BIT(8)
 
+/* GICD_TYPER.RSS [26] (GICv3.1 range-selected SGIs) */
+#define GICD_TYPER_RSS_MASK BIT(26)
+
 /* GICD_TYPER.IDbits */
 #define GICD_TYPER_IDBITS(typer) ((((typer) >> 19) & 0x1f) + 1)
 
@@ -506,6 +509,18 @@ void arm_gic_secondary_init(void);
  * @param target_list bitmask of target cores
  */
 void gic_raise_sgi(unsigned int sgi_id, uint64_t target_aff, uint16_t target_list);
+
+/**
+ * @brief Check whether the GICv3 supports range-selected SGIs
+ *
+ * Both GICD_TYPER.RSS and ICC_CTLR_EL1.RSS must be set before ICC_SGI1R.RS
+ * can select a 16-PE range.  When either is clear the range selector is
+ * RES0 and Aff0 is limited to 0..15.
+ *
+ * @retval true Range-selected SGIs are supported.
+ * @retval false Aff0 values above 15 cannot be targeted.
+ */
+bool gicv3_rss_supported(void);
 
 #endif /* !_ASMLANGUAGE */
 

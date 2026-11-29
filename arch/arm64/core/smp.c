@@ -89,6 +89,24 @@ static uint64_t cpu_map[CONFIG_MP_MAX_NUM_CPUS] = {
 	[0 ... (CONFIG_MP_MAX_NUM_CPUS - 1)] = INV_MPID
 };
 
+/*
+ * A PE whose MPIDR Aff0 is 16 or greater is only reachable through
+ * ICC_SGI1R when both the GICv3 Distributor and the CPU interface
+ * implement RSS.  A GICv2 uses its own target-list numbering instead.
+ */
+static bool sgi_target_addressable(uint64_t mpidr)
+{
+#if defined(CONFIG_GIC_V3)
+	if (MPIDR_AFFLVL(mpidr, 0) < 16U) {
+		return true;
+	}
+	return gicv3_rss_supported();
+#else
+	ARG_UNUSED(mpidr);
+	return true;
+#endif
+}
+
 /* Called from Zephyr initialization */
 void arch_cpu_start(int cpu_num, k_thread_stack_t *stack, int sz,
 		    arch_cpustart_t fn, void *arg)
@@ -117,12 +135,33 @@ void arch_cpu_start(int cpu_num, k_thread_stack_t *stack, int sz,
 	arm64_cpu_boot_params.arg = arg;
 	arm64_cpu_boot_params.cpu_num = cpu_num;
 
+	/*
+	 * The boot CPU also sends and receives scheduler and FPU IPIs through
+	 * ICC_SGI1R, so reject an unaddressable boot CPU before any secondary
+	 * CPU starts even though the loop below skips the boot CPU.
+	 */
+	if (!sgi_target_addressable(primary_core_mpid)) {
+		printk("Can't boot primary CPU (MPID:%#llx): GICv3 RSS is required for "
+		       "Aff0 >= 16\n", primary_core_mpid);
+		k_panic();
+	}
+
 	for (; i < cpu_count; i++) {
 		if (cpu_node_list[i] == primary_core_mpid) {
 			continue;
 		}
 
 		cpu_mpid = cpu_node_list[i];
+
+		/*
+		 * Booting a PE that cannot be addressed by ICC_SGI1R would
+		 * leave it unreachable by scheduler and FPU IPIs.
+		 */
+		if (!sgi_target_addressable(cpu_mpid)) {
+			printk("Can't boot CPU core %d (MPID:%#llx): GICv3 RSS is required for Aff0 >= 16\n",
+			       cpu_num, cpu_mpid);
+			k_panic();
+		}
 
 		barrier_dsync_fence_full();
 
@@ -266,7 +305,11 @@ static void send_ipi(unsigned int ipi, uint32_t cpu_bitmap)
 
 		aff0 = MPIDR_AFFLVL(target_mpidr, 0);
 #if !defined(CONFIG_ARM_CUSTOM_INTERRUPT_CONTROLLER)
-		gic_raise_sgi(ipi, target_mpidr, 1 << aff0);
+		if (!sgi_target_addressable(target_mpidr)) {
+			__ASSERT(false, "GICv3 RSS support is required for Aff0 >= 16");
+			continue;
+		}
+		gic_raise_sgi(ipi, target_mpidr, BIT(aff0 & 0xfU));
 #else
 		ARG_UNUSED(aff0);
 		/*
@@ -346,12 +389,18 @@ void arch_flush_fpu_ipi(unsigned int cpu)
 	}
 
 	aff0 = MPIDR_AFFLVL(mpidr, 0);
+#if !defined(CONFIG_ARM_CUSTOM_INTERRUPT_CONTROLLER)
+	if (!sgi_target_addressable(mpidr)) {
+		__ASSERT(false, "GICv3 RSS support is required for Aff0 >= 16");
+		return;
+	}
 	/* Publish before the SGI, including when the target has IRQs masked. */
 	atomic_set(&fpu_flush_requests[cpu].pending, 1);
-#if !defined(CONFIG_ARM_CUSTOM_INTERRUPT_CONTROLLER)
-	gic_raise_sgi(SGI_FPU_IPI, mpidr, 1 << aff0);
+	gic_raise_sgi(SGI_FPU_IPI, mpidr, BIT(aff0 & 0xfU));
 #else
 	ARG_UNUSED(aff0);
+	/* Publish before the SGI, including when the target has IRQs masked. */
+	atomic_set(&fpu_flush_requests[cpu].pending, 1);
 	soc_flush_fpu_ipi(mpidr);
 #endif
 }
@@ -584,7 +633,12 @@ void arch_coredump_freeze_other_cpus(void)
 		}
 
 		aff0 = MPIDR_AFFLVL(mpidr, 0);
-		gic_raise_sgi(SGI_COREDUMP_FREEZE_IPI, mpidr, 1 << aff0);
+		if (!sgi_target_addressable(mpidr)) {
+			__ASSERT(false, "GICv3 RSS support is required for Aff0 >= 16");
+			atomic_set(&freeze_state[i], FREEZE_IDLE);
+			continue;
+		}
+		gic_raise_sgi(SGI_COREDUMP_FREEZE_IPI, mpidr, BIT(aff0 & 0xfU));
 	}
 
 	for (unsigned int i = 0; i < num_cpus; i++) {

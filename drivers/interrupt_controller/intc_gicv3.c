@@ -409,9 +409,34 @@ void arm_gic_eoi(unsigned int intid)
 	write_sysreg(intid, ICC_EOIR1_EL1);
 }
 
+bool gicv3_rss_supported(void)
+{
+	if ((sys_read32(GICD_TYPER) & GICD_TYPER_RSS_MASK) == 0U) {
+		return false;
+	}
+
+#if defined(CONFIG_ARM64)
+	{
+		uint64_t ctlr = read_sysreg(ICC_CTLR_EL1);
+
+		return (ctlr & ICC_CTLR_EL1_RSS) != 0U;
+	}
+#else
+	/*
+	 * The AArch32 arch helpers do not expose ICC_CTLR, so the CPU
+	 * interface capability cannot be confirmed and must be treated as
+	 * absent.
+	 */
+	return false;
+#endif
+}
+
 void gic_raise_sgi(unsigned int sgi_id, uint64_t target_aff, uint16_t target_list)
 {
 	uint32_t aff3, aff2, aff1;
+#if defined(CONFIG_ARM64)
+	uint32_t rs;
+#endif
 	uint64_t sgi_val;
 
 	__ASSERT_NO_MSG(GIC_IS_SGI(sgi_id));
@@ -425,7 +450,27 @@ void gic_raise_sgi(unsigned int sgi_id, uint64_t target_aff, uint16_t target_lis
 #else
 	aff3 = MPIDR_AFFLVL(target_aff, 3);
 #endif
+#if defined(CONFIG_ARM64)
+	/*
+	 * Targeting is expressed as Aff0 modulo 16 plus a range selector.
+	 * Aff0 0..15 maps to range 0 and keeps the legacy encoding, while
+	 * Aff0 16..255 selects the matching 16-PE block.
+	 */
+	rs = (MPIDR_AFFLVL(target_aff, 0) >> 4) & SGIR_RS_MASK;
+	if (rs != 0U && !gicv3_rss_supported()) {
+		/*
+		 * ICC_SGI1R.RS is RES0 unless both the Distributor and the
+		 * CPU interface implement RSS.  Writing it anyway would send
+		 * the SGI to PE (Aff0 % 16) of the wrong 16-PE block.
+		 */
+		__ASSERT(false, "GICv3 RSS support is required for Aff0 >= 16");
+		return;
+	}
+	sgi_val = GICV3_SGIR_VALUE_RS(aff3, aff2, aff1, rs, sgi_id,
+				      SGIR_IRM_TO_AFF, target_list);
+#else
 	sgi_val = GICV3_SGIR_VALUE(aff3, aff2, aff1, sgi_id, SGIR_IRM_TO_AFF, target_list);
+#endif
 
 	barrier_dsync_fence_full();
 	write_sysreg(sgi_val, ICC_SGI1R);
