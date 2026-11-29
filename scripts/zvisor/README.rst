@@ -14,6 +14,8 @@ Layout and Pipeline
 
 .. code-block:: text
 
+   cmake/modules/zvisor.cmake          Guest export, image embedding, VM binding
+   cmake/modules/zvisor_sysbuild.cmake Sysbuild Guest projects and Host bindings
    scripts/zvisor/
    ├── image/
    │   └── gen_image_entry.py          Guest ELF/BIN entry GPA and boot args
@@ -32,7 +34,8 @@ The build pipeline runs in three stages:
 
 #. Zephyr's normal devicetree pipeline preprocesses the Host board DTS and
    overlays into ``edt.pickle``.
-#. ``gen_defines.py`` consumes the Host's ``edt.pickle`` and ``.config`` to emit checked
+#. When ``CONFIG_ZVISOR=y``, ``subsys/zvisor/CMakeLists.txt`` invokes
+   ``gen_defines.py`` on ``edt.pickle`` and ``.config`` to emit checked
    resources (``zvisor.json``), preprocessor sizing macros
    (``zvisor_generated.h``), and declarative VM descriptors
    (``zvisor_vms.inc``).
@@ -79,28 +82,47 @@ upstream bindings. Mapping properties on the VM node bind them:
 Use symbolic node labels rather than literal phandles. Labels are global in the
 Host DTS; use distinct labels per VM. Cross-VM references are rejected.
 
-Standalone Export
-*****************
+CMake and Standalone Export
+***************************
 
-Generate the checked Host resources and C definitions from a Host build:
+Embed and bind a prebuilt Guest image explicitly:
 
-.. code-block:: console
+.. code-block:: cmake
 
-   python scripts/zvisor/dts/gen_defines.py \
-     --edt-pickle build/host/zephyr/edt.pickle --host-config build/host/zephyr/.config \
-     --header-out build/host/zephyr/zvisor_generated.h \
-     --vms-out build/host/zephyr/zvisor_vms.inc --zvisor-out build/host/zephyr/zvisor.json
+   include(${ZEPHYR_BASE}/cmake/modules/zvisor.cmake)
+
+   zvisor_add_image(TARGET app NAME guest0
+     ELF "${guest_elf}" BIN "${guest_bin}" ALIGNMENT 16)
+   zvisor_bind_vm(TARGET app VM_IDS 0 IMAGE guest0)
+
+For Zephyr Guests built together with the Host via Sysbuild:
+
+.. code-block:: cmake
+
+   # sysbuild.cmake
+   include(${ZEPHYR_BASE}/cmake/modules/zvisor_sysbuild.cmake)
+   zvisor_sysbuild_watch_dts(INPUTS "${APP_DIR}/boards/board.overlay")
+   zvisor_sysbuild_add_guest(
+     APPLICATION zvisor_guest
+     SOURCE_DIR ${APP_DIR}/guest
+     BOARD zvisor_vm
+     VM_IDS 0
+   )
+
+   # Host CMakeLists.txt
+   include(${ZEPHYR_BASE}/cmake/modules/zvisor.cmake)
+   zvisor_bind_sysbuild_guests(TARGET app)
 
 Export and verify a Guest package standalone from the command line:
 
 .. code-block:: console
 
    python scripts/zvisor/dts/gen_dts.py \
-     --zvisor build/host/zephyr/zvisor.json --vm-id 0 \
+     --zvisor build/host/zephyr/zvisor/zvisor.json --vm-id 0 \
      --board zvisor_vm --zephyr-base /path/to/guest-zephyr \
      --output-dir /path/to/guest-package --verify
 
-Pass ``--shared-vm-id`` when multiple VMs share
+Pass ``--shared-vm-id`` (or ``SHARED_VM_IDS`` in CMake) when multiple VMs share
 one Guest image to verify identical Guest-visible memory maps, devices, and
 boot vCPU configuration. ``gen_dts.py`` validates ``guest.dts`` with ``dtlib``
 and writes output files atomically, preserving timestamps of unchanged files.

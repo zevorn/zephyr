@@ -47,9 +47,6 @@ from zvisorlib import (
 from arch import ArchBackend, require_arch
 
 
-_REGION_ALIGNMENT = 4096
-
-
 # Core VM, memory and IRQ validation.
 def validate_overlaps(ranges: list[tuple[int, int, str]]) -> None:
     ordered = sorted(ranges)
@@ -228,6 +225,7 @@ def _resolve_passthrough_device(
     host_regs = tuple(Register(addr, size) for addr, size in translated_host_regs)
     if not guest_regs or len(guest_regs) != len(host_regs):
         raise node.source.error("passthrough register windows do not match")
+    alignment = host_kconfig.number("CONFIG_ZVISOR_REGION_ALIGNMENT", 4096)
     for guest_reg, host_reg in zip(guest_regs, host_regs, strict=True):
         check_range(guest_reg.address, guest_reg.size, node.path)
         check_range(host_reg.address, host_reg.size, reference.path)
@@ -248,9 +246,9 @@ def _resolve_passthrough_device(
         if guest_reg.size != host_reg.size:
             raise node.source.error("passthrough window sizes differ")
         if (
-            guest_reg.address % _REGION_ALIGNMENT
-            or guest_reg.size % _REGION_ALIGNMENT
-            or host_reg.address % _REGION_ALIGNMENT
+            guest_reg.address % alignment
+            or guest_reg.size % alignment
+            or host_reg.address % alignment
         ):
             raise node.source.error("passthrough window is not page aligned")
 
@@ -273,6 +271,7 @@ def _resolve_memory_window(
     nodes: dict[str, Node],
     boot_path: str,
     host_edt: edtlib.EDT,
+    host_kconfig: HostKconfig,
     host_snapshot: HostSnapshot,
     reference: NodeRef,
 ) -> tuple[MemoryWindow, MemorySource]:
@@ -315,7 +314,12 @@ def _resolve_memory_window(
     reg = regs[0]
     boot = node.path == boot_path
     permissions = "rwx" if boot else "rw"
-    if any(value % _REGION_ALIGNMENT for value in (selected_hpa, reg.address, reg.size)):
+    alignment = host_kconfig.number("CONFIG_ZVISOR_REGION_ALIGNMENT", 4096)
+    if (
+        alignment <= 0
+        or alignment & (alignment - 1)
+        or any(value % alignment for value in (selected_hpa, reg.address, reg.size))
+    ):
         raise node.source.error("memory window is not aligned to the Host region size")
     window = MemoryWindow(
         node.path, reg.address, reg.size, source_path, permissions, boot, source_offset
@@ -398,6 +402,7 @@ def _resolve_vm(
                 nodes,
                 boot_path,
                 host_edt,
+                host_kconfig,
                 host_snapshot,
                 rmap.memory[node.path],
             )
