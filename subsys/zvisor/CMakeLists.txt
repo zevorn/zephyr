@@ -26,6 +26,7 @@ execute_process(
 
 zephyr_library_sources(
   vaddr.c
+  vdev.c
 )
 
 file(GLOB zvisor_arch_scripts CONFIGURE_DEPENDS
