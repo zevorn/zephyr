@@ -217,6 +217,7 @@ def render_header(resolved: zvisorlib.Zvisor, host_config: dict[str, str]) -> st
         f"#define ZVISOR_GENERATED_MAX_VCPUS_PER_VM {max(vcpu_counts, default=0)}",
         f"#define ZVISOR_GENERATED_MAX_PASSTHROUGH_PER_VM {max_passthrough}",
         f"#define ZVISOR_GENERATED_MAX_VIRQ_PER_VM {max_virq}",
+        "#define ZVISOR_GENERATED_IVSHMEM_FLAT_COUNT 0",
     ]
     extra_scalars: list[str] = []
     extra_arrays: list[str] = []
