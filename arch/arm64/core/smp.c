@@ -85,9 +85,30 @@ const uint64_t cpu_node_list[] = {
 BUILD_ASSERT(ARRAY_SIZE(cpu_node_list) == DT_CHILD_NUM_STATUS_OKAY(DT_PATH(cpus)));
 
 /* cpu_map saves the mapping of core id and mpid */
-static uint64_t cpu_map[CONFIG_MP_MAX_NUM_CPUS] = {
-	[0 ... (CONFIG_MP_MAX_NUM_CPUS - 1)] = INV_MPID
+static atomic_t cpu_map[CONFIG_MP_MAX_NUM_CPUS] = {
+	[0 ... (CONFIG_MP_MAX_NUM_CPUS - 1)] = ATOMIC_INIT((atomic_val_t)INV_MPID)
 };
+
+BUILD_ASSERT(sizeof(atomic_val_t) == sizeof(uint64_t));
+
+int arch_cpu_smp_phys_to_logical(uint64_t phys, unsigned int *cpu)
+{
+	if (cpu == NULL) {
+		return -EINVAL;
+	}
+	if (phys == INV_MPID) {
+		return -ENOENT;
+	}
+
+	for (unsigned int index = 0U; index < CONFIG_MP_MAX_NUM_CPUS; index++) {
+		if ((uint64_t)atomic_get(&cpu_map[index]) == phys) {
+			*cpu = index;
+			return 0;
+		}
+	}
+
+	return -ENOENT;
+}
 
 /*
  * A PE whose MPIDR Aff0 is 16 or greater is only reachable through
@@ -202,7 +223,7 @@ void arch_cpu_start(int cpu_num, k_thread_stack_t *stack, int sz,
 		wfe();
 	}
 
-	cpu_map[cpu_num] = cpu_mpid;
+	atomic_set(&cpu_map[cpu_num], (atomic_val_t)cpu_mpid);
 
 	printk("Secondary CPU core %d (MPID:%#llx) is up\n", cpu_num, cpu_mpid);
 }
@@ -296,7 +317,7 @@ static void send_ipi(unsigned int ipi, uint32_t cpu_bitmap)
 			continue;
 		}
 
-		uint64_t target_mpidr = cpu_map[i];
+		uint64_t target_mpidr = (uint64_t)atomic_get(&cpu_map[i]);
 		uint8_t aff0;
 
 		if (mpidr == target_mpidr || target_mpidr == INV_MPID) {
@@ -381,7 +402,7 @@ void z_arm64_flush_fpu_ipi_handler(const void *unused)
 
 void arch_flush_fpu_ipi(unsigned int cpu)
 {
-	const uint64_t mpidr = cpu_map[cpu];
+	const uint64_t mpidr = (uint64_t)atomic_get(&cpu_map[cpu]);
 	uint8_t aff0;
 
 	if (mpidr == INV_MPID) {
@@ -625,7 +646,7 @@ void arch_coredump_freeze_other_cpus(void)
 			continue;
 		}
 
-		mpidr = cpu_map[i];
+		mpidr = (uint64_t)atomic_get(&cpu_map[i]);
 		if (mpidr == INV_MPID) {
 			/* Never booted -- nothing to freeze. */
 			atomic_set(&freeze_state[i], FREEZE_IDLE);
@@ -700,7 +721,7 @@ bool arm64_coredump_freeze_get_snapshot(unsigned int cpu,
 
 int arch_smp_init(void)
 {
-	cpu_map[0] = MPIDR_TO_CORE(GET_MPIDR());
+	atomic_set(&cpu_map[0], (atomic_val_t)MPIDR_TO_CORE(GET_MPIDR()));
 
 	/*
 	 * SGI0 is use for sched ipi, this might be changed to use Kconfig
