@@ -47,3 +47,5 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${ZEPHYR_BINARY_DIR}/edt.pickle"
   "${ZEPHYR_BINARY_DIR}/.config"
 )
+
+add_subdirectory_ifdef(CONFIG_ZVISOR_SHELL shell)
