@@ -10,6 +10,7 @@
 
 #include <zephyr/arch/arm64/cpu.h>
 #include <zephyr/arch/arm64/lib_helpers.h>
+#include <zephyr/drivers/interrupt_controller/gicv3_virt.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/barrier.h>
 
@@ -36,10 +37,11 @@ struct timer_state {
 /*
  * Static capabilities sampled once per logical CPU. Indexed by ctx->lcpu only
  * after the caller is confirmed to run on that CPU with IRQs masked, so the
- * Guest hot path never re-reads CurrentEL or ID_AA64PFR0_EL1.
+ * Guest hot path never re-reads ID_AA64PFR0_EL1 or ICC_SRE_EL2.
  */
 struct arm64_guest_cpu_caps {
 	bool initialized;
+	bool gic_traps_supported;
 	bool sve_implemented;
 };
 
@@ -70,6 +72,14 @@ static uint64_t guest_mdcr(uint64_t host_mdcr)
 	return host_mdcr | MDCR_EL2_TPMCR_BIT | MDCR_EL2_TPM_BIT |
 	       MDCR_EL2_TDA_BIT | MDCR_EL2_TDOSA_BIT | MDCR_EL2_TDRA_BIT |
 	       MDCR_EL2_TPMS_BIT | MDCR_EL2_TTRF_BIT | MDCR_EL2_TDCC_BIT;
+}
+
+static bool gicv3_cpuif_traps_supported(void)
+{
+	uint64_t features = read_id_aa64pfr0_el1();
+
+	return ((features >> ID_AA64PFR0_GIC_SHIFT) &
+		ID_AA64PFR0_GIC_MASK) != 0U;
 }
 
 static void el2_state_save(struct el2_host_state *state)
@@ -192,6 +202,7 @@ static void el1_state_restore(const struct arm64_el1_sysregs *state)
 }
 
 static void guest_el2_activate(const struct arm64_guest_ctx *ctx,
+			       const struct arm64_guest_gic *gic,
 			       const struct el2_host_state *host,
 			       uint64_t vtcr, uint64_t vttbr,
 			       bool sve_implemented)
@@ -223,6 +234,13 @@ static void guest_el2_activate(const struct arm64_guest_ctx *ctx,
 	/* EL1 boot protocols permit reading the physical counter, not its timer. */
 	write_cnthctl_el2(CNTHCTL_EL2_EL1PCTEN);
 	write_vmpidr_el2(ctx->vmpidr);
+	if (gic == NULL || gic->state == NULL) {
+		/* Trap every EL1 ICC system register without a virtual GIC. */
+		write_sysreg(host->icc_sre & ~ICC_SRE_ELx_EN_BIT,
+			     ICC_SRE_EL2);
+		write_sysreg(ICH_HCR_EL2_TC_BIT | ICH_HCR_EL2_TALL0_BIT |
+			     ICH_HCR_EL2_TALL1_BIT, ICH_HCR_EL2);
+	}
 	barrier_dsync_fence_full();
 	write_hcr_el2(guest_hcr(host->hcr));
 	barrier_isync_fence_full();
@@ -253,20 +271,39 @@ int arm64_guest_ctx_init(struct arm64_guest_ctx *ctx,
 	return 0;
 }
 
-int arm64_guest_enter(struct arm64_guest_ctx *ctx)
+int arm64_guest_enter(struct arm64_guest_ctx *ctx,
+		      const struct arm64_guest_gic *gic,
+		      struct arm64_guest_gic_exit *gic_exit)
 {
+	/*
+	 * Saved Host GICv3 CPU-interface state per logical CPU while that CPU
+	 * runs a Guest context. Indexed by ctx->lcpu only after confirming
+	 * non-ISR execution on that CPU with IRQs masked, keeping the 256-byte
+	 * state off the thread stack.
+	 */
+	static struct gicv3_virt_cpuif_host_state arm64_host_gic[CONFIG_MP_MAX_NUM_CPUS];
 	struct arm64_guest_cpu_caps *caps;
 	struct el2_host_state host_el2;
 	struct arm64_el1_sysregs host_el1;
 	struct timer_state host_timer;
 	struct z_arm64_fp_context host_fp;
+	struct gicv3_virt_cpuif_host_state *host_gic;
 	unsigned int lock_key;
+	bool has_gic = (gic != NULL && gic->state != NULL);
+	bool gic_loaded = false;
+	bool host_el1_restored = false;
+	uint32_t cleared_ppis = 0U;
+	uint64_t released_spis = 0U;
 	uint64_t guest_tpidr_el0;
 	uint64_t guest_tpidr_el1;
 	uint64_t guest_tpidrro;
 	uint64_t vtcr;
 	uint64_t vttbr;
 	int ret;
+
+	if (gic_exit != NULL) {
+		*gic_exit = (struct arm64_guest_gic_exit){0};
+	}
 
 	if (ctx == NULL || ctx->stage2 == NULL || !ctx->stage2->finished) {
 		return -EINVAL;
@@ -301,9 +338,17 @@ int arm64_guest_enter(struct arm64_guest_ctx *ctx)
 			arch_irq_unlock(lock_key);
 			return -ENOTSUP;
 		}
+		caps->gic_traps_supported = gicv3_cpuif_traps_supported();
 		caps->sve_implemented = is_sve_implemented();
 		caps->initialized = true;
 	}
+	if (!caps->gic_traps_supported) {
+		arch_irq_unlock(lock_key);
+		return -ENOTSUP;
+	}
+	host_gic = &arm64_host_gic[ctx->lcpu];
+	gic_loaded = false;
+	host_el1_restored = false;
 	/*
 	 * arch_irq_lock() masked IRQs and arch_irq_unlock() restores the full
 	 * DAIF value it captured, so one DAIFSet masks all four exception
@@ -320,7 +365,15 @@ int arm64_guest_enter(struct arm64_guest_ctx *ctx)
 	host_el1.tpidrro_el0 = read_tpidrro_el0();
 	timer_state_save(&host_timer);
 
-	guest_el2_activate(ctx, &host_el2, vtcr, vttbr,
+	if (has_gic) {
+		ret = gicv3_virt_cpuif_load(gic->state, gic->cpu, host_gic);
+		if (ret != 0) {
+			goto restore_host;
+		}
+		gic_loaded = true;
+	}
+
+	guest_el2_activate(ctx, gic, &host_el2, vtcr, vttbr,
 			   caps->sve_implemented);
 	el1_state_restore(&ctx->el1);
 	guest_timer_restore(ctx);
@@ -356,8 +409,44 @@ int arm64_guest_enter(struct arm64_guest_ctx *ctx)
 	el1_state_save(&ctx->el1);
 	/* Restore Host EL1 before callbacks use the current CPU. */
 	el1_state_restore(&host_el1);
+	host_el1_restored = true;
+	if (gic_loaded) {
+		int gic_ret = gicv3_virt_cpuif_save_released(
+			gic->state, gic->cpu, host_gic,
+			&cleared_ppis, &released_spis);
+
+		__ASSERT(gic_ret == 0, "failed to save vGIC CPU interface");
+		if (ret == 0) {
+			ret = gic_ret;
+		}
+		if (gic_exit != NULL) {
+			gic_exit->cleared_ppis = cleared_ppis;
+			gic_exit->released_spis = released_spis;
+		}
+	}
+
+restore_host:
 	el2_state_restore(&host_el2);
 	timer_state_restore(&host_timer);
+	if (!host_el1_restored) {
+		el1_state_restore(&host_el1);
+	}
+	if (ret == 0) {
+		int gic_sysreg = arm64_gic_sysreg_handle(ctx, gic);
+
+		if (gic_sysreg > 0) {
+			/*
+			 * The trapped instruction was emulated. Return to the
+			 * caller so it can publish the released CPU interface
+			 * before re-entering the Guest context.
+			 */
+			ret = 1;
+		} else if (gic_sysreg < 0) {
+			ret = gic_sysreg;
+		} else {
+			/* Not a GIC CPU interface system register trap. */
+		}
+	}
 	arch_irq_unlock(lock_key);
 
 	return ret;
