@@ -168,8 +168,10 @@
 #define HCR_AMO_BIT		BIT(5)
 #define HCR_TGE_BIT		BIT(27)
 #define HCR_RW_BIT		BIT(31)
-#define HCR_APK_BIT		BIT(40)	/* Trap pointer authentication key registers */
-#define HCR_API_BIT		BIT(41)	/* Trap pointer authentication instructions */
+/* Do not trap pointer authentication key registers. */
+#define HCR_APK_BIT		BIT(40)
+/* Do not trap pointer authentication instructions. */
+#define HCR_API_BIT		BIT(41)
 
 /* CNTHCTL_EL2: Counter-timer Hypervisor Control register */
 #define CNTHCTL_EL2_EL1PCTEN	BIT(0)	/* Enable EL1 access to physical counter */
