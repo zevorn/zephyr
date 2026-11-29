@@ -29,7 +29,8 @@ config ARM64_GUEST_CTX_SUPPORTED
 	depends on !ARM_BTI
 
 config ARM64_GUEST_CTX
-	bool "ARM64 EL1 Guest context entry and exit [EXPERIMENTAL]"
+	bool "ARM64 EL1 Guest context entry and exit [EXPERIMENTAL]" if !ZVISOR_ARM64
+	default y if ZVISOR_ARM64
 	depends on ARM64_GUEST_CTX_SUPPORTED
 	select EXPERIMENTAL
 	help
@@ -59,15 +60,36 @@ config ARM64_GUEST_NESTED_FP_SLOTS
 endif # ARM64_GUEST_CTX
 
 config ARM64_VTIMER
-	bool "Virtual ARM architectural timer state"
+	bool "Virtual ARM architectural timer state" if !ZVISOR_ARM64
+	default y if ZVISOR_ARM64
 	depends on ARM64
 	help
 	  Provide the virtual ARM timer pending state used by virtualization adapters.
 
 config ARCH_SUPPORTS_ZVISOR
 	bool
+	default y
 	depends on ARM64_GUEST_CTX_SUPPORTED
 	depends on GEN_SW_ISR_TABLE
 	help
 	  The ARM64 architecture provides the execution support required by
 	  ZVisor for the current platform and kernel configuration.
+
+config ZVISOR_ARM64
+	bool
+	depends on ZVISOR && ARCH_SUPPORTS_ZVISOR
+	default y
+
+if ZVISOR_ARM64
+
+parent-module = ZVISOR
+
+module = ZVISOR_ARM64
+module-str = zvisor_arm64
+source "subsys/logging/Kconfig.template.log_config_inherit"
+
+module = ZVISOR_ARM64_PSCI
+module-str = zvisor_arm64_psci
+source "subsys/logging/Kconfig.template.log_config_inherit"
+
+endif # ZVISOR_ARM64
