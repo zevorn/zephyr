@@ -304,6 +304,11 @@ Other notable changes
     interrupts use the interrupt stack, which fixes return address corruption by a nested IRQ
     (:github:`122601`).
 
+* ZVisor provides an experimental ARM64 EL2 Host for statically partitioned
+  EL1 Guests. Devicetree defines CPU and memory ownership, Sysbuild packages
+  Zephyr Guest images, and the Host shell manages VM lifecycles. See
+  :ref:`zvisor_hypervisor` for supported configurations and limitations.
+
 * Bluetooth
 
   * :kconfig:option:`CONFIG_BT_PRIVACY` can now be enabled in Broadcaster- and Observer-only builds,
