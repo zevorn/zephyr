@@ -12,7 +12,10 @@
 #include <zephyr/kernel_structs.h>
 #include <zephyr/arch/arm64/lib_helpers.h>
 #include <zephyr/arch/arm64/tpidrro_el0.h>
-#include <zephyr/sys/__assert.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #ifdef CONFIG_ARCH_HAS_CUSTOM_CURRENT_IMPL
 /* A register read cannot race with migration between a CPU lookup and load. */
@@ -47,17 +50,23 @@ static ALWAYS_INLINE int arch_exception_depth(void)
 
 static ALWAYS_INLINE uint32_t arch_proc_id(void)
 {
-	uint64_t cpu_mpid = read_mpidr_el1();
-
-	__ASSERT(cpu_mpid == (uint32_t)cpu_mpid, "mpid extends past 32 bits");
-
-	return (uint32_t)cpu_mpid;
+	/*
+	 * Return the logical CPU index rather than MPIDR: affinity level 3
+	 * does not fit in the 32-bit return type. TPIDRRO_EL0 is not
+	 * initialized until z_prep_c(), so arch_curr_cpu() can return NULL
+	 * before then; report the boot CPU in that case.
+	 */
+	return arch_curr_cpu() != NULL ? (uint32_t)arch_curr_cpu()->id : 0U;
 }
 
 static ALWAYS_INLINE unsigned int arch_num_cpus(void)
 {
 	return CONFIG_MP_MAX_NUM_CPUS;
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* !_ASMLANGUAGE */
 #endif /* ZEPHYR_INCLUDE_ARCH_ARM64_ARCH_INLINES_H */

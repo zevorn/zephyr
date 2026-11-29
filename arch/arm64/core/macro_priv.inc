@@ -17,8 +17,9 @@
 
 .macro get_cpu_id xreg0
 	mrs	\xreg0, mpidr_el1
-	/* FIMXME: aff3 not taken into consideration */
-	ubfx	\xreg0, \xreg0, #0, #24
+	/* Keep Aff3..Aff0; drop RES1, U, MT and the upper RES0 bits. */
+	ubfx	\xreg0, \xreg0, #0, #40
+	bic	\xreg0, \xreg0, #0xff000000
 .endm
 
 /*
