@@ -15,6 +15,11 @@ LOG_MODULE_REGISTER(psci);
 #include <zephyr/kernel.h>
 #include <zephyr/arch/cpu.h>
 
+#if defined(CONFIG_ARM64) && defined(CONFIG_ARM64_KERNEL_EL2)
+#include <zephyr/arch/arm64/cpu.h>
+#include <zephyr/arch/arm64/lib_helpers.h>
+#endif
+
 #include <zephyr/device.h>
 #include <zephyr/init.h>
 
@@ -169,6 +174,20 @@ static uint32_t psci_get_version(void)
 static int set_conduit_method(const struct device *dev)
 {
 	const struct psci_config_t *dev_config = (const struct psci_config_t *)dev->config;
+
+#if defined(CONFIG_ARM64) && defined(CONFIG_ARM64_KERNEL_EL2)
+	/*
+	 * HVC from an EL2 kernel traps back to EL2 instead of reaching the PSCI
+	 * implementation. QEMU provides PSCI over SMC when the kernel boots at
+	 * EL2, so override a stale HVC devicetree description at runtime.
+	 */
+	if (GET_EL(read_currentel()) == MODE_EL2 && !strcmp("hvc", dev_config->method)) {
+		LOG_WRN("PSCI HVC conduit is unavailable at EL2; using SMC");
+		psci_data.conduit = SMCCC_CONDUIT_SMC;
+		psci_data.invoke_psci_fn = __invoke_psci_fn_smc;
+		return 0;
+	}
+#endif
 
 	if (!strcmp("hvc", dev_config->method)) {
 		psci_data.conduit = SMCCC_CONDUIT_HVC;
