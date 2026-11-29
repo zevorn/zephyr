@@ -24,6 +24,9 @@ execute_process(
   COMMAND_ERROR_IS_FATAL ANY
 )
 
+zephyr_library_sources(
+  vaddr.c
+)
 
 file(GLOB zvisor_arch_scripts CONFIGURE_DEPENDS
   "${ZEPHYR_BASE}/scripts/zvisor/dts/arch/*.py"
