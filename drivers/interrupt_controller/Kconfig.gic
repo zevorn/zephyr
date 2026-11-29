@@ -44,7 +44,8 @@ config GIC_SINGLE_SECURITY_STATE
 	  state. Others must set it from EL3 to operate in single-security mode.
 
 config GIC_V3_EOI_MODE
-	bool "GICv3 split EOI mode"
+	bool "GICv3 split EOI mode" if !ARM64_GUEST_CTX
+	default y if ARM64_GUEST_CTX
 	depends on GIC_V3 && ARM64
 	help
 	  Configure ICC_CTLR_EL1.EOImode so priority drop and interrupt

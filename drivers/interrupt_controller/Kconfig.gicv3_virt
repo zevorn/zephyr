@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 config GIC_V3_VIRT
-	bool "Virtual GICv3 [EXPERIMENTAL]"
+	bool "Virtual GICv3 [EXPERIMENTAL]" if !ARM64_GUEST_CTX
+	default y if ARM64_GUEST_CTX
 	depends on ARM64_KERNEL_EL2 && GIC_V3
 	select EXPERIMENTAL
 	help
