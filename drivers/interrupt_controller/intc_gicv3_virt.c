@@ -11,6 +11,9 @@
 BUILD_ASSERT(sizeof(struct gicv3_state) <= sizeof(((struct gicv3_virt_state *)0)->opaque));
 BUILD_ASSERT(sizeof(struct gicv3_cpu_state) <=
 	     sizeof(((struct gicv3_virt_cpu_state *)0)->opaque));
+BUILD_ASSERT(sizeof(struct gicv3_host_state) <=
+	     sizeof(((struct gicv3_virt_cpuif_host_state *)0)->opaque));
+
 bool gicv3_any_resident(const struct gicv3_state *gic)
 {
 	for (uint32_t cpu = 0U; (size_t)cpu < gic->cpu_count; cpu++) {
@@ -31,6 +34,8 @@ static void bank_reset(struct gicv3_irq_bank *bank)
 static int cpu_reset_locked(struct gicv3_state *gic, uint32_t index)
 {
 	struct gicv3_cpu_state *cpu = gicv3_cpu_data(gic, index);
+	uint32_t maintenance_irq = cpu->cpuif.maintenance_irq;
+
 	if (cpu->cpuif.resident) {
 		return -EBUSY;
 	}
@@ -38,7 +43,7 @@ static int cpu_reset_locked(struct gicv3_state *gic, uint32_t index)
 	cpu->gicr_waker = 0U;
 	bank_reset(&cpu->private);
 	cpu->private.config[0] = 0xaaaaaaaaU;
-	return 0;
+	return gicv3_cpuif_state_init(&cpu->cpuif, maintenance_irq);
 }
 
 int gicv3_virt_init(struct gicv3_virt_state *gic,
@@ -261,10 +266,27 @@ int gicv3_virt_irq_set_level(struct gicv3_virt_state *gic,
 bool gicv3_irq_is_active_locked(const struct gicv3_state *gic,
 				uint32_t cpu, uint32_t irq)
 {
+	uint32_t first = (irq < 32U) ? cpu : 0U;
+	uint32_t end = (irq < 32U) ? (cpu + 1U) : (uint32_t)gic->cpu_count;
 	uint32_t active_word = (irq < 32U) ? gicv3_cpu_data(gic, cpu)->private.active :
 					     gic->spi.active;
 
-	return (active_word & gicv3_bit32(irq % 32U)) != 0U;
+	if ((active_word & gicv3_bit32(irq % 32U)) != 0U) {
+		return true;
+	}
+	for (uint32_t index = first; index < end; index++) {
+		const struct gicv3_cpuif_state *state = &gicv3_cpu_data(gic, index)->cpuif;
+
+		for (size_t slot = 0U; slot < (size_t)state->lr_count; slot++) {
+			uint64_t lr = state->ich_lr_el2[slot];
+
+			if (gicv3_lr_matches_irq(lr, irq) &&
+			    ((lr & ICH_LR_EL2_STATE_ACTIVE) != 0ULL)) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 bool gicv3_virt_irq_is_active(struct gicv3_virt_state *gic,
@@ -285,12 +307,36 @@ bool gicv3_virt_irq_is_active(struct gicv3_virt_state *gic,
 	return active;
 }
 
+static void clear_lr_state(struct gicv3_state *gic, uint32_t cpu,
+			   uint32_t irq, uint64_t mask)
+{
+	uint32_t first = (irq < 32U) ? cpu : 0U;
+	uint32_t end = (irq < 32U) ? (cpu + 1U) : (uint32_t)gic->cpu_count;
+
+	for (uint32_t index = first; index < end; index++) {
+		struct gicv3_cpuif_state *state = &gicv3_cpu_data(gic, index)->cpuif;
+
+		for (size_t slot = 0U; slot < (size_t)state->lr_count; slot++) {
+			uint64_t *lr = &state->ich_lr_el2[slot];
+
+			if (gicv3_lr_matches_irq(*lr, irq)) {
+				*lr &= ~mask;
+				if ((*lr & ICH_LR_EL2_STATE_MASK) == 0ULL) {
+					*lr = 0ULL;
+				}
+			}
+		}
+	}
+}
+
 void gicv3_clear_pending_locked(struct gicv3_state *gic, uint32_t cpu, uint32_t irq)
 {
 	gicv3_irq_bank(gic, cpu, irq)->pending &= ~gicv3_bit32(irq % 32U);
+	clear_lr_state(gic, cpu, irq, ICH_LR_EL2_STATE_PENDING);
 }
 
 void gicv3_clear_active_locked(struct gicv3_state *gic, uint32_t cpu, uint32_t irq)
 {
 	gicv3_irq_bank(gic, cpu, irq)->active &= ~gicv3_bit32(irq % 32U);
+	clear_lr_state(gic, cpu, irq, ICH_LR_EL2_STATE_ACTIVE);
 }

@@ -26,6 +26,7 @@ extern "C" {
 /* The concrete layout remains private to the driver. */
 #define GICV3_VIRT_STATE_STORAGE_WORDS      96U
 #define GICV3_VIRT_CPU_STORAGE_WORDS        96U
+#define GICV3_VIRT_CPUIF_HOST_STORAGE_WORDS 32U
 
 struct gicv3_virt_state {
 	uint64_t opaque[GICV3_VIRT_STATE_STORAGE_WORDS];
@@ -33,6 +34,10 @@ struct gicv3_virt_state {
 
 struct gicv3_virt_cpu_state {
 	uint64_t opaque[GICV3_VIRT_CPU_STORAGE_WORDS];
+};
+
+struct gicv3_virt_cpuif_host_state {
+	uint64_t opaque[GICV3_VIRT_CPUIF_HOST_STORAGE_WORDS];
 };
 
 /*
@@ -56,6 +61,33 @@ int gicv3_virt_sync_begin(struct gicv3_virt_state *gic, uint32_t cpu);
 void gicv3_virt_sync_end(struct gicv3_virt_state *gic, uint32_t cpu);
 uint64_t gicv3_virt_send_sgi(struct gicv3_virt_state *gic, uint32_t source,
 			       uint64_t value);
+
+int gicv3_virt_cpuif_load(
+	struct gicv3_virt_state *gic, uint32_t cpu,
+	struct gicv3_virt_cpuif_host_state *host);
+int gicv3_virt_cpuif_save(
+	struct gicv3_virt_state *gic, uint32_t cpu,
+	const struct gicv3_virt_cpuif_host_state *host,
+	uint32_t *cleared_ppis);
+
+/**
+ * @brief Check whether a vCPU has a virtual interrupt waiting for delivery.
+ *
+ * The caller uses this before parking a vCPU in a Guest idle state: an
+ * interrupt that is already pending in a list register or in the virtual
+ * distributor must not be missed while the vCPU sleeps.
+ *
+ * @note This inspects the software shadow state. A vCPU that is currently
+ * resident may have hardware list registers that are newer than the shadow;
+ * call gicv3_virt_cpuif_save() before querying such a vCPU.
+ *
+ * @param gic Virtual GIC instance to inspect.
+ * @param cpu vCPU index whose interface and private state are checked.
+ *
+ * @retval true A deliverable interrupt is pending for @p cpu.
+ * @retval false No interrupt is pending, or the vCPU cannot receive one.
+ */
+bool gicv3_virt_cpu_has_pending(struct gicv3_virt_state *gic, uint32_t cpu);
 
 void gicv3_virt_set_ppi_pending(struct gicv3_virt_state *gic,
 				    uint32_t cpu, uint32_t irq);
