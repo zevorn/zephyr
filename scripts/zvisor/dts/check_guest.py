@@ -67,21 +67,15 @@ def _node_props_for_compare(node):
 
 
 def check(edt, manifest, expected_edt=None):
-    expected = {item["path"]: [(item["gpa"], item["size"])] for item in manifest["memory"]}
-    expected.update(
-        {
-            item["path"]: [tuple(reg) for reg in item["registers"]]
-            for item in manifest["devices"]
-            if item["registers"]
-        }
-    )
-    expected.update(
-        {
-            item["path"]: [tuple(reg) for reg in item["registers"]]
-            for item in manifest.get("passthrough", [])
-            if item["registers"]
-        }
-    )
+    expected: dict[str, list[tuple[int, int]]] = {}
+    for item in manifest["devices"]:
+        if item["registers"]:
+            expected[item["path"]] = [tuple(reg) for reg in item["registers"]]
+    for item in manifest["memory"]:
+        expected.setdefault(item["path"], []).append((item["gpa"], item["size"]))
+    for item in manifest.get("passthrough", []):
+        if item["registers"]:
+            expected[item["path"]] = [tuple(reg) for reg in item["registers"]]
     actual = {}
     cpus = []
     for node in edt.nodes:

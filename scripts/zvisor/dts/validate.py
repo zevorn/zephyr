@@ -19,7 +19,9 @@ from extract import (
     synthesize_passthrough_clocks,
 )
 from zvisorlib import (
+    IVSHMEM_FLAT_COMPAT,
     RESOURCE_SCHEMA_VERSION,
+    UINT16_MAX,
     VM,
     VM_COMPAT,
     VM_MAP_PROPS,
@@ -194,8 +196,97 @@ def _resolve_emulated_device(
     if model is None:
         raise node.source.error("unsupported virtual device model")
     regs = registers(node, nodes)
-    backend.validate_emulated_device(node, model, regs, nodes, host_edt, host_kconfig, vcpu_count)
-    return Device(node.path, model, regs)
+    irq, priority, irq_edge = backend.validate_emulated_device(
+        node, model, regs, nodes, host_edt, host_kconfig, vcpu_count
+    )
+    return Device(node.path, model, regs, irq=irq, priority=priority, irq_edge=irq_edge)
+
+
+def _resolve_ivshmem_flat(
+    vm_id: int,
+    node: Node,
+    nodes: dict[str, Node],
+    boot_path: str,
+    host_edt: edtlib.EDT,
+    host_kconfig: HostKconfig,
+    host_snapshot: HostSnapshot,
+    vcpu_count: int,
+    backend: ArchBackend,
+    mem_ref: NodeRef,
+) -> tuple[Device, MemoryWindow, MemorySource]:
+    if not host_kconfig.enabled("CONFIG_ZVISOR_IVSHMEM_FLAT"):
+        raise node.source.error("Host requires CONFIG_ZVISOR_IVSHMEM_FLAT")
+    if vm_id > UINT16_MAX:
+        raise node.source.error("qemu,ivshmem-flat requires VM ID <= 0xffff")
+    if node.path == boot_path:
+        raise node.source.error("qemu,ivshmem-flat cannot be boot memory")
+    regs = registers(node, nodes)
+    if len(regs) != 2 or node.strings("reg-names") != ("mmr", "shmem"):
+        raise node.source.error(
+            'qemu,ivshmem-flat requires reg-names = "mmr", "shmem" with two register windows'
+        )
+    if node.number("num-vectors", 1) != 1:
+        raise node.source.error("qemu,ivshmem-flat only supports num-vectors = <1>")
+    mmr, shmem = regs
+    alignment = host_kconfig.number("CONFIG_ZVISOR_REGION_ALIGNMENT", 4096)
+    if alignment <= 0 or alignment & (alignment - 1) or mmr.address % alignment or mmr.size < 0x10:
+        raise node.source.error(
+            "qemu,ivshmem-flat mmr window must be page aligned and at least 16 bytes"
+        )
+    window, source = _resolve_memory_window(
+        node,
+        nodes,
+        boot_path,
+        host_edt,
+        host_kconfig,
+        host_snapshot,
+        mem_ref,
+        reg=shmem,
+    )
+    irq, priority, irq_edge = backend.validate_emulated_device(
+        node, IVSHMEM_FLAT_COMPAT, (mmr,), nodes, host_edt, host_kconfig, vcpu_count
+    )
+    device = Device(
+        node.path,
+        IVSHMEM_FLAT_COMPAT,
+        (mmr,),
+        irq=irq,
+        priority=priority,
+        irq_edge=irq_edge,
+    )
+    return device, window, source
+
+
+def _assign_ivshmem_groups(vms: list[VM], sources: dict[str, MemorySource]) -> list[VM]:
+    backing_by_dev: dict[tuple[int, str], tuple[int, int]] = {}
+    for vm in vms:
+        mem_by_path = {window.path: window for window in vm.memory}
+        for device in vm.devices:
+            if device.model != IVSHMEM_FLAT_COMPAT:
+                continue
+            window = mem_by_path[device.path]
+            hpa_base = sources[window.source].hpa + window.source_offset
+            backing_by_dev[(vm.id, device.path)] = (hpa_base, window.size)
+    if not backing_by_dev:
+        return vms
+    ordered = sorted(backing_by_dev.values())
+    for index, first in enumerate(ordered):
+        for second in ordered[index + 1 :]:
+            if second[0] >= first[0] + first[1]:
+                break
+            if first != second:
+                raise ZvisorError("ivshmem-flat shared memory windows must match exactly")
+    group_ids = {key: idx for idx, key in enumerate(sorted(set(ordered)))}
+    updated: list[VM] = []
+    for vm in vms:
+        devices = tuple(
+            dataclasses.replace(device, group_id=group_ids[backing_by_dev[(vm.id, device.path)]])
+            if device.model == IVSHMEM_FLAT_COMPAT
+            else device
+            for device in vm.devices
+        )
+        updated.append(dataclasses.replace(vm, devices=devices))
+    return updated
 
 
 def _resolve_passthrough_device(
@@ -274,9 +365,12 @@ def _resolve_memory_window(
     host_kconfig: HostKconfig,
     host_snapshot: HostSnapshot,
     reference: NodeRef,
+    *,
+    reg: Register | None = None,
 ) -> tuple[MemoryWindow, MemorySource]:
     if (
-        node.strings("device_type") != ("memory",)
+        reg is None
+        and node.strings("device_type") != ("memory",)
         and "mmio-sram" not in node.strings("compatible")
         and parent_node(node, nodes).path != "/reserved-memory"
     ):
@@ -308,10 +402,13 @@ def _resolve_memory_window(
             "Guest reservation overlaps the managed Host RAM; "
             "carve it out of the Host SRAM configuration"
         )
-    regs = registers(node, nodes)
-    if len(regs) != 1 or regs[0].size > selected_size:
+    if reg is None:
+        regs = registers(node, nodes)
+        if len(regs) != 1 or regs[0].size > selected_size:
+            raise node.source.error("Guest memory window exceeds its Host source")
+        reg = regs[0]
+    elif reg.size > selected_size:
         raise node.source.error("Guest memory window exceeds its Host source")
-    reg = regs[0]
     boot = node.path == boot_path
     permissions = "rwx" if boot else "rw"
     alignment = host_kconfig.number("CONFIG_ZVISOR_REGION_ALIGNMENT", 4096)
@@ -395,6 +492,32 @@ def _resolve_vm(
             occupied.extend((reg.address, reg.size, node.path) for reg in item.registers)
             continue
 
+        is_ivshmem = IVSHMEM_FLAT_COMPAT in node.strings("compatible")
+        if is_ivshmem and (node.path in rmap.memory or node.path in rmap.virt_devices):
+            if node.path not in rmap.memory or node.path not in rmap.virt_devices:
+                raise node.source.error(
+                    "qemu,ivshmem-flat requires both zephyr,zvisor-virtual and zephyr,zvisor-memory"
+                )
+            device, window, source = _resolve_ivshmem_flat(
+                raw.id,
+                node,
+                nodes,
+                boot_path,
+                host_edt,
+                host_kconfig,
+                host_snapshot,
+                len(vcpus),
+                backend,
+                rmap.memory[node.path],
+            )
+            windows.append(window)
+            sources[source.path] = source
+            users.setdefault(source.path, []).append(window)
+            devices.append(device)
+            occupied.append((window.gpa, window.size, node.path))
+            occupied.extend((reg.address, reg.size, node.path) for reg in device.registers)
+            continue
+
         mapped_memory = False
         if node.path in rmap.memory:
             window, source = _resolve_memory_window(
@@ -435,7 +558,8 @@ def _resolve_vm(
 
     if sum(window.boot for window in windows) != 1:
         raise root.source.error("config boot memory must reference a Host memory source")
-    if len({device.model for device in devices}) != len(devices):
+    single_models = [device.model for device in devices if device.model != IVSHMEM_FLAT_COMPAT]
+    if len(set(single_models)) != len(single_models):
         raise root.source.error("current backends support one instance of each emulated model")
     _validate_vm_irqs(root, devices, passthrough, backend)
     validate_overlaps(occupied)
@@ -468,6 +592,7 @@ def resolve(
         for raw in vm_input.vms
     ]
     _validate_cross_vm(vms, sources, users)
+    vms = _assign_ivshmem_groups(vms, sources)
     return Zvisor(backend.name, tuple(sources[path] for path in sorted(sources)), tuple(vms))
 
 

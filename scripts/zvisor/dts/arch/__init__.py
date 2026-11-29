@@ -63,7 +63,7 @@ class ArchBackend(Protocol):
         host_edt: edtlib.EDT,
         host_kconfig: HostKconfig,
         vcpu_count: int,
-    ) -> None: ...
+    ) -> tuple[int | None, int, bool]: ...
 
     def resolve_passthrough_irq(
         self,

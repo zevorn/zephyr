@@ -8,6 +8,7 @@ from pathlib import Path
 from devicetree import edtlib
 from extract import guest_timebase, host_timebase
 from zvisorlib import (
+    IVSHMEM_FLAT_COMPAT,
     UINT64_MAX,
     VCPU,
     VM,
@@ -30,7 +31,10 @@ from zvisorlib import (
 GIC_COMPAT = "arm,gic-v3"
 GIC_SPI_TYPE = 0
 GIC_PPI_TYPE = 1
+GIC_IRQ_TYPE_LEVEL = 2
+GIC_IRQ_TYPE_EDGE = 4
 GIC_MAX_INTID = 1020
+GIC_VIRT_IRQ_COUNT = 64
 GICD_SIZE = 0x10000
 GICR_STRIDE = 0x20000
 TIMER_COMPAT = "arm,armv8-timer"
@@ -69,7 +73,13 @@ def gic_intid(cell_type: int, irq: int) -> int:
     raise ZvisorError("unsupported GIC interrupt type")
 
 
-def virtual_gic_specifier(node: Node, nodes: dict[str, Node]) -> tuple[int, int] | None:
+def virtual_gic_specifier(
+    node: Node,
+    nodes: dict[str, Node],
+    *,
+    edge: bool = False,
+    max_intid: int = GIC_MAX_INTID,
+) -> tuple[int, int] | None:
     specifiers = interrupts(node, nodes)
     if not specifiers:
         return None
@@ -77,17 +87,19 @@ def virtual_gic_specifier(node: Node, nodes: dict[str, Node]) -> tuple[int, int]
         raise node.source.error("device IRQ routing requires one ARM64 virtual GIC SPI")
     ref, cells = specifiers[0]
     controller = nodes[ref.path]
+    expected_flags = GIC_IRQ_TYPE_EDGE if edge else GIC_IRQ_TYPE_LEVEL
     if (
         GIC_COMPAT not in controller.strings("compatible")
         or not controller.virtualized
         or not controller.enabled
         or len(cells) != 4
         or cells[0] != GIC_SPI_TYPE
-        or cells[2] != 2
-        or not 0 <= cells[1] < GIC_MAX_INTID - 32
+        or cells[2] != expected_flags
+        or not 0 <= cells[1] < max_intid - 32
         or not 0 <= cells[3] <= 0xFF
     ):
-        raise node.source.error("device IRQ requires a level SPI on the virtual GIC")
+        kind = "an edge" if edge else "a level"
+        raise node.source.error(f"device IRQ requires {kind} SPI on the virtual GIC")
     return gic_intid(cells[0], cells[1]), cells[3]
 
 
@@ -251,7 +263,7 @@ class Arm64Backend:
     entry_alignment = 4
     entry_instruction_size = 4
     required_zephyr_models = frozenset({GIC_COMPAT, TIMER_COMPAT})
-    supported_virt_models = frozenset({GIC_COMPAT, TIMER_COMPAT, PSCI_COMPAT})
+    supported_virt_models = frozenset({GIC_COMPAT, TIMER_COMPAT, PSCI_COMPAT, IVSHMEM_FLAT_COMPAT})
     managed_binding_bases = ("arm_psci.yaml",)
     max_vcpus_per_vm = VCPUS_PER_VM_MAX
     max_virtual_irqs = VIRTUAL_SPI_MAX
@@ -384,7 +396,7 @@ class Arm64Backend:
         host_edt: edtlib.EDT,
         host_kconfig: HostKconfig,
         vcpu_count: int,
-    ) -> None:
+    ) -> tuple[int | None, int, bool]:
         if model == TIMER_COMPAT and not host_kconfig.enabled("CONFIG_ARM64_VTIMER"):
             raise node.source.error("Host requires CONFIG_ARM64_VTIMER")
         if model == GIC_COMPAT:
@@ -398,6 +410,12 @@ class Arm64Backend:
                 raise node.source.error(f"{PSCI_COMPAT} requires 0 register windows")
             if node.strings("method") not in (("hvc",), ("smc",)):
                 raise node.source.error("ARM64 PSCI requires method = hvc or smc")
+        elif model == IVSHMEM_FLAT_COMPAT:
+            specifier = virtual_gic_specifier(node, nodes, edge=True, max_intid=GIC_VIRT_IRQ_COUNT)
+            if specifier is None:
+                return None, 0xA0, False
+            return specifier[0], specifier[1], True
+        return None, 0xA0, False
 
     def resolve_passthrough_irq(
         self,

@@ -216,7 +216,9 @@ def _canonical_guest_signature(
 
 def _canonical_resource_contract(vm: zvisorlib.VM) -> tuple:
     memory = tuple(sorted((w.path, w.gpa, w.size, w.permissions, w.boot) for w in vm.memory))
-    devices = tuple(sorted((d.path, d.model, d.registers, d.irq, d.priority) for d in vm.devices))
+    devices = tuple(
+        sorted((d.path, d.model, d.registers, d.irq, d.priority, d.irq_edge) for d in vm.devices)
+    )
     passthrough = tuple(
         sorted((p.path, p.registers, p.guest_irq, p.priority) for p in vm.passthrough)
     )
@@ -289,9 +291,15 @@ def _run(command):
 
 def _verify_resources(tree, vm):
     nodes = {node.path: node for node in tree.walk()}
-    expected = {window.path: (zvisorlib.Register(window.gpa, window.size),) for window in vm.memory}
-    expected.update({device.path: device.registers for device in vm.devices if device.registers})
-    expected.update({item.path: item.registers for item in vm.passthrough})
+    expected: dict[str, tuple[zvisorlib.Register, ...]] = {}
+    for device in vm.devices:
+        if device.registers:
+            expected[device.path] = device.registers
+    for window in vm.memory:
+        reg = (zvisorlib.Register(window.gpa, window.size),)
+        expected[window.path] = expected.get(window.path, ()) + reg
+    for item in vm.passthrough:
+        expected[item.path] = item.registers
     actual = {}
     for node in tree.walk():
         if not node.enabled or node.path == "/" or node.strings("device_type") == ("cpu",):
