@@ -25,8 +25,14 @@ execute_process(
 )
 
 zephyr_library_sources(
-  vaddr.c
-  vdev.c
+    vaddr.c
+    payload.c
+    vcpu.c
+    vcpu_thread.c
+    vdev.c
+    vm.c
+    vm_dt.c
+    zvisor.c
 )
 
 file(GLOB zvisor_arch_scripts CONFIGURE_DEPENDS

@@ -275,6 +275,7 @@ if(CONFIG_ZBUS)
 endif()
 
 if(CONFIG_ZVISOR)
+  zephyr_iterable_section(NAME zvisor_vm KVMA RAM_REGION GROUP RODATA_REGION)
   zephyr_iterable_section(NAME zvisor_vdev_backend KVMA RAM_REGION GROUP RODATA_REGION)
 endif()
 
