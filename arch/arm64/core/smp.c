@@ -67,15 +67,19 @@ struct boot_params {
 	arch_cpustart_t fn;
 	void *arg;
 	int cpu_num;
+	uint64_t primary_mpid;
 };
 
 /* Offsets used in reset.S */
 BUILD_ASSERT(offsetof(struct boot_params, mpid) == BOOT_PARAM_MPID_OFFSET);
 BUILD_ASSERT(offsetof(struct boot_params, sp) == BOOT_PARAM_SP_OFFSET);
 BUILD_ASSERT(offsetof(struct boot_params, voting) == BOOT_PARAM_VOTING_OFFSET);
+BUILD_ASSERT(offsetof(struct boot_params, primary_mpid) ==
+	     BOOT_PARAM_PRIMARY_MPID_OFFSET);
 
 volatile struct boot_params __aligned(L1_CACHE_BYTES) arm64_cpu_boot_params = {
 	.mpid = -1,
+	.primary_mpid = -1,
 };
 
 const uint64_t cpu_node_list[] = {
@@ -108,6 +112,11 @@ int arch_cpu_smp_phys_to_logical(uint64_t phys, unsigned int *cpu)
 	}
 
 	return -ENOENT;
+}
+
+bool arm64_cpu_boot_is_primary(void)
+{
+	return MPIDR_TO_CORE(GET_MPIDR()) == arm64_cpu_boot_params.primary_mpid;
 }
 
 /*

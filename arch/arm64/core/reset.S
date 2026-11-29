@@ -200,6 +200,12 @@ secondary_core:
 	b	boot
 
 primary_core:
+	/*
+	 * Record the core that won the reset vote. mpid is reused for every
+	 * secondary core that is started later, so the primary identity has
+	 * to be kept in a field of its own.
+	 */
+	str	x1, [x0, #BOOT_PARAM_PRIMARY_MPID_OFFSET]
 #endif
 #ifdef CONFIG_ARM_MMU
 	/*
@@ -276,6 +282,22 @@ switch_el:
 	/* EL2 init */
 	bl	z_arm64_el2_init
 
+#ifdef CONFIG_ARM64_KERNEL_EL2
+	/* Keep Zephyr at EL2 and switch to SP_EL2 before entering C. */
+	msr	SPSel, #1
+	mov	sp, x24
+
+#ifdef CONFIG_ARCH_HAS_CUSTOM_CURRENT_IMPL
+	/* No current thread exists until the kernel installs its dummy thread. */
+	msr	tpidr_el1, xzr
+#endif
+
+	/* Enable SError interrupts */
+	msr	DAIFClr, #(DAIFCLR_ABT_BIT)
+	isb
+
+	ret	x25  /* either z_prep_c or z_arm64_secondary_prep_c */
+#else
 	/* Move to EL1 with all exceptions masked */
 	mov_imm	x0, (SPSR_DAIF_MASK | SPSR_MODE_EL1T)
 	msr	spsr_el2, x0
@@ -283,8 +305,14 @@ switch_el:
 	adr	x0, 1f
 	msr	elr_el2, x0
 	eret
+#endif /* CONFIG_ARM64_KERNEL_EL2 */
 
 1:
+#ifdef CONFIG_ARM64_KERNEL_EL2
+	/* EL2 kernel execution is impossible when firmware enters Zephyr at EL1. */
+0:	wfe
+	b	0b
+#else
 	/* EL1 init */
 #ifdef CONFIG_ARCH_HAS_CUSTOM_CURRENT_IMPL
 	/* No current thread exists until the kernel installs its dummy thread. */
@@ -300,3 +328,4 @@ switch_el:
 	isb
 
 	ret	x25  /* either z_prep_c or z_arm64_secondary_prep_c */
+#endif /* CONFIG_ARM64_KERNEL_EL2 */

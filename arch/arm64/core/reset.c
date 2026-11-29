@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <errno.h>
+
 #include <kernel_internal.h>
 #include <zephyr/arch/cache.h>
 #include <zephyr/devicetree.h>
@@ -52,7 +54,8 @@ void __weak z_arm64_el1_plat_init(void)
 void z_arm64_el_highest_init(void)
 {
 	/* Only the highest EL can set CNTFRQ_EL0: skip it when the rate is unknown */
-	if (is_el_highest_implemented() && (CNTFRQ_HZ != 0)) {
+	if (IS_ENABLED(CONFIG_ARM64_SET_CNTFRQ_EL0) && is_el_highest_implemented() &&
+	    (CNTFRQ_HZ != 0)) {
 		write_cntfrq_el0(CNTFRQ_HZ);
 	}
 
@@ -60,6 +63,166 @@ void z_arm64_el_highest_init(void)
 
 	barrier_isync_fence_full();
 }
+
+#ifdef CONFIG_ARM_PAC
+/**
+ * Provide the boot APIA key when FEAT_RNG is not implemented.
+ *
+ * Platforms override this weak definition with an identical prototype and
+ * fill @p key with 128 bits derived from a platform entropy source.
+ *
+ * @retval 0 The key was provided.
+ * @retval -ENOTSUP No platform entropy source is available.
+ */
+int __weak z_arm64_pac_plat_key(uint64_t key[2])
+{
+	ARG_UNUSED(key);
+
+	return -ENOTSUP;
+}
+
+#if defined(CONFIG_ARM64_KERNEL_EL2) && defined(CONFIG_ARM64_PAC_BOOT_KEY)
+/* Published by the primary core once the shared key is in memory. */
+#define ARM64_PAC_BOOT_KEY_READY UINT64_C(0x5041434b45593121)
+#define ARM64_ID_AA64ISAR0_RNDR_MASK GENMASK(63, 60)
+
+struct arm64_pac_boot_key {
+	uint64_t lo;
+	uint64_t hi;
+	uint64_t ready;
+} __aligned(L1_CACHE_BYTES);
+
+/* Shared with the secondary cores and preserved across arch_bss_zero(). */
+struct arm64_pac_boot_key z_arm64_pac_boot_key __noinit;
+
+__attribute__((target("branch-protection=none")))
+static bool z_arm64_pac_rng_implemented(void)
+{
+	return (read_id_aa64isar0_el1() & ARM64_ID_AA64ISAR0_RNDR_MASK) != 0U;
+}
+
+/*
+ * RNDR reports failure by setting PSTATE.NZCV. Retry a bounded number of
+ * times as the architecture permits transient failures.
+ */
+__attribute__((target("branch-protection=none")))
+static int z_arm64_pac_rndr(uint64_t *value)
+{
+	for (unsigned int retry = 0U; retry < 8U; retry++) {
+		uint32_t ok;
+
+		__asm__ volatile("mrs %0, s3_3_c2_c4_0\n\t"
+				 "cset %w1, ne"
+				 : "=r"(*value), "=r"(ok)
+				 :
+				 : "cc", "memory");
+		if (ok != 0U) {
+			return 0;
+		}
+	}
+
+	return -EAGAIN;
+}
+
+__attribute__((target("branch-protection=none")))
+static int z_arm64_pac_random_key(uint64_t key[2])
+{
+	if (!z_arm64_pac_rng_implemented()) {
+		return -ENOTSUP;
+	}
+
+	if (z_arm64_pac_rndr(&key[0]) != 0 || z_arm64_pac_rndr(&key[1]) != 0) {
+		return -EAGAIN;
+	}
+
+	return 0;
+}
+
+__attribute__((target("branch-protection=none")))
+static bool z_arm64_pac_boot_primary(void)
+{
+#if CONFIG_MP_MAX_NUM_CPUS > 1
+	return arm64_cpu_boot_is_primary();
+#else
+	return true;
+#endif
+}
+
+/*
+ * Maintain the boot key without reading the BSS-resident cache line size:
+ * arch_bss_zero() has not run yet, and RAM may still hold bootloader data.
+ */
+__attribute__((target("branch-protection=none")))
+static void z_arm64_pac_dcache_clean_invd(const void *addr, size_t size)
+{
+	size_t line_size = 4U << FIELD_GET(GENMASK(19, 16), read_sysreg(CTR_EL0));
+	uintptr_t start = (uintptr_t)addr;
+	uintptr_t end = start + size;
+
+	start &= ~(uintptr_t)(line_size - 1U);
+	for (uintptr_t line = start; line < end; line += line_size) {
+		__asm__ volatile("dc civac, %0" : : "r"(line) : "memory");
+	}
+	__asm__ volatile("dsb sy" : : : "memory");
+}
+
+__attribute__((target("branch-protection=none")))
+static void z_arm64_pac_dcache_invd(const void *addr, size_t size)
+{
+	size_t line_size = 4U << FIELD_GET(GENMASK(19, 16), read_sysreg(CTR_EL0));
+	uintptr_t start = (uintptr_t)addr;
+	uintptr_t end = start + size;
+
+	start &= ~(uintptr_t)(line_size - 1U);
+	for (uintptr_t line = start; line < end; line += line_size) {
+		__asm__ volatile("dc ivac, %0" : : "r"(line) : "memory");
+	}
+	__asm__ volatile("dsb sy" : : : "memory");
+}
+
+/*
+ * Install the shared boot APIA key before SCTLR_EL2.EnIA is set.
+ *
+ * The first thread does not exist yet, so the dummy thread signs with this
+ * key. The primary core derives it from FEAT_RNG, or from the platform hook,
+ * and publishes it to the other cores. A core that never obtains the key
+ * stops instead of authenticating with a fixed value.
+ */
+__attribute__((target("branch-protection=none")))
+static void z_arm64_pac_install_boot_key(void)
+{
+	if (z_arm64_pac_boot_primary()) {
+		uint64_t key[2];
+
+		if (z_arm64_pac_random_key(key) != 0 &&
+		    z_arm64_pac_plat_key(key) != 0) {
+			arch_system_halt(K_ERR_KERNEL_PANIC);
+		}
+		z_arm64_pac_boot_key.lo = key[0];
+		z_arm64_pac_boot_key.hi = key[1];
+		barrier_dmem_fence_full();
+		z_arm64_pac_dcache_clean_invd(&z_arm64_pac_boot_key,
+					      sizeof(z_arm64_pac_boot_key));
+		barrier_dmem_fence_full();
+		z_arm64_pac_boot_key.ready = ARM64_PAC_BOOT_KEY_READY;
+		z_arm64_pac_dcache_clean_invd(&z_arm64_pac_boot_key,
+					      sizeof(z_arm64_pac_boot_key));
+	} else {
+		while (z_arm64_pac_boot_key.ready != ARM64_PAC_BOOT_KEY_READY) {
+			barrier_dmem_fence_full();
+			z_arm64_pac_dcache_invd(&z_arm64_pac_boot_key,
+						sizeof(z_arm64_pac_boot_key));
+		}
+		barrier_dmem_fence_full();
+		z_arm64_pac_dcache_invd(&z_arm64_pac_boot_key,
+					sizeof(z_arm64_pac_boot_key));
+	}
+
+	write_apiakeylo_el1(z_arm64_pac_boot_key.lo);
+	write_apiakeyhi_el1(z_arm64_pac_boot_key.hi);
+}
+#endif /* CONFIG_ARM64_KERNEL_EL2 && CONFIG_ARM64_PAC_BOOT_KEY */
+#endif /* CONFIG_ARM_PAC */
 
 
 #if !defined(CONFIG_ARMV8_R)
@@ -166,9 +329,18 @@ void z_arm64_el3_init(void)
 }
 #endif /* CONFIG_ARMV8_R */
 
+#ifdef CONFIG_ARM_PAC
+__attribute__((target("branch-protection=none")))
+#endif
 void z_arm64_el2_init(void)
 {
 	uint64_t reg;
+
+#ifdef CONFIG_ARM64_KERNEL_EL2
+	/* The kernel keeps executing at EL2. */
+	write_vbar_el2((uint64_t)_vector_table);
+	barrier_isync_fence_full();
+#endif
 
 	reg = read_sctlr_el2();
 #ifdef CONFIG_ARM64_BOOT_DISABLE_DCACHE
@@ -210,6 +382,15 @@ void z_arm64_el2_init(void)
 	 * Clear FMO bit: Physical FIQ interrupts are not taken to EL2.
 	 */
 	reg &= ~(HCR_FMO_BIT | HCR_IMO_BIT | HCR_AMO_BIT | HCR_TGE_BIT);
+#ifdef CONFIG_ARM64_KERNEL_EL2
+	/*
+	 * The EL2 kernel uses the non-VHE EL2 register model. Physical IRQs
+	 * and SErrors must be routed to EL2 instead of a lower exception level.
+	 * Stage-2 translation is deliberately not enabled by the EL2 kernel.
+	 */
+	reg &= ~(HCR_VM_BIT | HCR_E2H_BIT);
+	reg |= HCR_IMO_BIT | HCR_AMO_BIT;
+#endif
 	reg |= HCR_RW_BIT;		/* EL1 Execution state is AArch64 */
 
 #ifdef CONFIG_ARM_PAC
@@ -239,9 +420,8 @@ void z_arm64_el2_init(void)
 		write_cptr_el2(reg);
 		barrier_isync_fence_full();
 
-		/* Initialize ZCR_EL2 for full SVE vector length */
-		/* ZCR_EL2.LEN = 0x1ff means full hardware vector length */
-		write_zcr_el2(0x1ff);
+		/* Initialize ZCR_EL2 SVE vector length */
+		write_zcr_el2((CONFIG_ARM64_SVE_VL_MAX / 16) - 1);
 	} else {
 		write_cptr_el2(reg);
 	}
@@ -267,6 +447,27 @@ void z_arm64_el2_init(void)
 	 * Enable this if/when we use the hypervisor timer.
 	 * write_cnthp_cval_el2(~(uint64_t)0);
 	 */
+
+#ifdef CONFIG_ARM64_KERNEL_EL2
+	reg = read_sctlr_el2();
+#ifdef CONFIG_ARM64_PAC_BOOT_KEY
+	/*
+	 * Disable EL2 instruction signing before any helper can authenticate
+	 * a return address with the old key. The new key is installed with
+	 * signing off and enabled again only afterwards.
+	 */
+	reg &= ~SCTLR_EnIA_BIT;
+	write_sctlr_el2(reg);
+	barrier_isync_fence_full();
+	z_arm64_pac_install_boot_key();
+	reg |= SCTLR_EnIA_BIT;
+#endif
+	if (IS_ENABLED(CONFIG_ARM_BTI)) {
+		reg |= SCTLR_BT1_BIT;
+	}
+	write_sctlr_el2(reg);
+	barrier_isync_fence_full();
+#endif
 
 	z_arm64_el2_plat_init();
 
