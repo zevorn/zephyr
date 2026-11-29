@@ -132,6 +132,57 @@ static void convert_Vx_to_Zx(struct z_arm64_fp_context *context)
 #define USE_SVE(t) false
 #endif
 
+static inline uint64_t fpu_ctrl_read(void)
+{
+	return IS_ENABLED(CONFIG_ARM64_KERNEL_EL2) ? read_cptr_el2() : read_cpacr_el1();
+}
+
+static inline void fpu_ctrl_write(uint64_t ctrl)
+{
+	if (IS_ENABLED(CONFIG_ARM64_KERNEL_EL2)) {
+		write_cptr_el2(ctrl);
+	} else {
+		write_cpacr_el1(ctrl);
+	}
+}
+
+static inline uint64_t fpu_ctrl_enable_fp(uint64_t ctrl)
+{
+	return IS_ENABLED(CONFIG_ARM64_KERNEL_EL2) ? (ctrl & ~CPTR_TFP_BIT)
+						   : (ctrl | CPACR_EL1_FPEN);
+}
+
+static inline uint64_t fpu_ctrl_enable_sve(uint64_t ctrl)
+{
+	return IS_ENABLED(CONFIG_ARM64_KERNEL_EL2) ? (ctrl & ~CPTR_EL2_TZ_BIT)
+						   : (ctrl | CPACR_EL1_ZEN);
+}
+
+static inline uint64_t fpu_ctrl_disable_sve(uint64_t ctrl)
+{
+	return IS_ENABLED(CONFIG_ARM64_KERNEL_EL2) ? (ctrl | CPTR_EL2_TZ_BIT)
+						   : (ctrl & ~CPACR_EL1_ZEN);
+}
+
+static inline uint64_t fpu_ctrl_disable_all(uint64_t ctrl)
+{
+	if (IS_ENABLED(CONFIG_ARM64_KERNEL_EL2)) {
+		ctrl |= CPTR_TFP_BIT;
+		if (IS_ENABLED(CONFIG_ARM64_SVE)) {
+			ctrl |= CPTR_EL2_TZ_BIT;
+		}
+		return ctrl;
+	}
+
+	return ctrl & ~(CPACR_EL1_FPEN | CPACR_EL1_ZEN);
+}
+
+static inline bool fpu_ctrl_sve_is_enabled(uint64_t ctrl)
+{
+	return IS_ENABLED(CONFIG_ARM64_KERNEL_EL2) ? ((ctrl & CPTR_EL2_TZ_BIT) == 0U)
+						   : ((ctrl & CPACR_EL1_ZEN) != 0U);
+}
+
 /*
  * Flush FPU content and disable access.
  * This is called locally and also from z_arm64_flush_fpu_ipi_handler().
@@ -143,14 +194,14 @@ void arch_flush_local_fpu(void)
 	struct k_thread *owner = atomic_ptr_get(&_current_cpu->arch.fpu_owner);
 
 	if (owner != NULL) {
-		uint64_t cpacr = read_cpacr_el1();
+		uint64_t ctrl = fpu_ctrl_read();
 
 		/* turn on FPU access */
-		cpacr |= CPACR_EL1_FPEN;
+		ctrl = fpu_ctrl_enable_fp(ctrl);
 		if (USE_SVE(owner)) {
-			cpacr |= CPACR_EL1_ZEN;
+			ctrl = fpu_ctrl_enable_sve(ctrl);
 		}
-		write_cpacr_el1(cpacr);
+		fpu_ctrl_write(ctrl);
 		barrier_isync_fence_full();
 
 		/* save current owner's content */
@@ -168,8 +219,8 @@ void arch_flush_local_fpu(void)
 		DBG("disable", owner);
 
 		/* disable FPU access */
-		cpacr &= ~(CPACR_EL1_FPEN | CPACR_EL1_ZEN);
-		write_cpacr_el1(cpacr);
+		ctrl = fpu_ctrl_disable_all(ctrl);
+		fpu_ctrl_write(ctrl);
 		barrier_isync_fence_full();
 	}
 }
@@ -225,11 +276,11 @@ void z_arm64_fpu_enter_exc(void)
 	__ASSERT(read_daif() & DAIF_IRQ_BIT, "must be called with IRQs disabled");
 
 	/* always deny FPU access whenever an exception is entered */
-	uint64_t old_cpacr = read_cpacr_el1();
-	uint64_t cpacr = old_cpacr & ~(CPACR_EL1_FPEN | CPACR_EL1_ZEN);
+	uint64_t old_ctrl = fpu_ctrl_read();
+	uint64_t ctrl = fpu_ctrl_disable_all(old_ctrl);
 
-	if (cpacr != old_cpacr) {
-		write_cpacr_el1(cpacr);
+	if (ctrl != old_ctrl) {
+		fpu_ctrl_write(ctrl);
 		barrier_isync_fence_full();
 	}
 }
@@ -323,14 +374,14 @@ void z_arm64_fpu_trap(struct arch_esf *esf, uint32_t exception_class)
 	DBG_PC("trap entry", esf->elr);
 
 	struct k_thread *owner = atomic_ptr_get(&_current_cpu->arch.fpu_owner);
-	uint64_t cpacr = read_cpacr_el1();
+	uint64_t ctrl = fpu_ctrl_read();
 
 	/* turn on FPU access */
-	cpacr |= CPACR_EL1_FPEN;
+	ctrl = fpu_ctrl_enable_fp(ctrl);
 	if (USE_SVE(owner)) {
-		cpacr |= CPACR_EL1_ZEN;
+		ctrl = fpu_ctrl_enable_sve(ctrl);
 	}
-	write_cpacr_el1(cpacr);
+	fpu_ctrl_write(ctrl);
 	barrier_isync_fence_full();
 
 	/* save current owner's content  if any */
@@ -347,10 +398,10 @@ void z_arm64_fpu_trap(struct arch_esf *esf, uint32_t exception_class)
 	}
 
 	if (IS_ENABLED(CONFIG_ARM64_SVE) && exception_class == 0x19 &&
-	    !(cpacr & CPACR_EL1_ZEN)) {
+	    !fpu_ctrl_sve_is_enabled(ctrl)) {
 		/* SVE trap - also enable SVE access */
-		cpacr |= CPACR_EL1_ZEN;
-		write_cpacr_el1(cpacr);
+		ctrl = fpu_ctrl_enable_sve(ctrl);
+		fpu_ctrl_write(ctrl);
 		barrier_isync_fence_full();
 	}
 
@@ -386,23 +437,23 @@ void z_arm64_fpu_trap(struct arch_esf *esf, uint32_t exception_class)
 		_current->arch.saved_fp_context.sve.simd_mode = SIMD_SVE;
 	} else if (_current->arch.saved_fp_context.sve.simd_mode != SIMD_SVE) {
 		/* not SVE trap and context is not SVE either */
-		if ((cpacr & CPACR_EL1_ZEN) != 0) {
+		if (fpu_ctrl_sve_is_enabled(ctrl)) {
 			/* disable SVE access leaving only FP */
-			cpacr &= ~CPACR_EL1_ZEN;
-			write_cpacr_el1(cpacr);
+			ctrl = fpu_ctrl_disable_sve(ctrl);
+			fpu_ctrl_write(ctrl);
 			barrier_isync_fence_full();
 		}
 		_current->arch.saved_fp_context.sve.simd_mode = SIMD_NEON;
-	} else if ((cpacr & CPACR_EL1_ZEN) == 0) {
+	} else if (!fpu_ctrl_sve_is_enabled(ctrl)) {
 		/*
-		 * Not SVE trap but context is SVE and CPACR_EL1_ZEN not set.
+		 * Not SVE trap but context is SVE and SVE access is disabled.
 		 * This is an edge case that happens when previous owner
 		 * didn't use SVE and we are not using SVE right now either
 		 * although we did in the past. We're about to restore an
 		 * SVE context so make sure SVE access is enabled.
 		 */
-		cpacr |= CPACR_EL1_ZEN;
-		write_cpacr_el1(cpacr);
+		ctrl = fpu_ctrl_enable_sve(ctrl);
+		fpu_ctrl_write(ctrl);
 		barrier_isync_fence_full();
 	}
 #endif
@@ -429,20 +480,20 @@ static void fpu_access_update(unsigned int exc_update_level)
 {
 	__ASSERT(read_daif() & DAIF_IRQ_BIT, "must be called with IRQs disabled");
 
-	uint64_t old_cpacr = read_cpacr_el1();
-	uint64_t cpacr = old_cpacr;
+	uint64_t old_ctrl = fpu_ctrl_read();
+	uint64_t ctrl = old_ctrl;
 
 	if (arch_exception_depth() == exc_update_level) {
 		/* We're about to execute non-exception code */
 		if (atomic_ptr_get(&_current_cpu->arch.fpu_owner) == _current) {
 			/* turn on FPU access */
-			cpacr |= CPACR_EL1_FPEN;
+			ctrl = fpu_ctrl_enable_fp(ctrl);
 			if (USE_SVE(_current)) {
-				cpacr |= CPACR_EL1_ZEN;
+				ctrl = fpu_ctrl_enable_sve(ctrl);
 			}
 		} else {
 			/* deny FPU access */
-			cpacr &= ~(CPACR_EL1_FPEN | CPACR_EL1_ZEN);
+			ctrl = fpu_ctrl_disable_all(ctrl);
 		}
 	} else {
 		/*
@@ -450,11 +501,11 @@ static void fpu_access_update(unsigned int exc_update_level)
 		 * access as we want to make sure IRQs are disabled before
 		 * granting it access (see z_arm64_fpu_trap() documentation).
 		 */
-		cpacr &= ~(CPACR_EL1_FPEN | CPACR_EL1_ZEN);
+		ctrl = fpu_ctrl_disable_all(ctrl);
 	}
 	/* The instruction barrier is needed only when access permissions change. */
-	if (cpacr != old_cpacr) {
-		write_cpacr_el1(cpacr);
+	if (ctrl != old_ctrl) {
+		fpu_ctrl_write(ctrl);
 		barrier_isync_fence_full();
 	}
 }
