@@ -9,6 +9,8 @@ on:
       - main
       - v*-branch
     paths:
+      - 'cmake/modules/zvisor*.cmake'
+      - 'dts/bindings/zvisor/**'
       - 'scripts/build/**'
       - 'scripts/checkpatch.pl'
       - 'scripts/checkpatch/**'
@@ -19,6 +21,8 @@ on:
       - 'scripts/schemas/hardening-schema.yaml'
       - 'scripts/tests/compliance/**'
       - 'scripts/tests/hardenconfig/**'
+      - 'scripts/tests/zvisor/**'
+      - 'scripts/zvisor/**'
       - 'samples/net/zperf/scripts/**'
       - '.github/workflows/scripts_tests.yml'
   pull_request:
@@ -26,6 +30,8 @@ on:
       - main
       - v*-branch
     paths:
+      - 'cmake/modules/zvisor*.cmake'
+      - 'dts/bindings/zvisor/**'
       - 'scripts/build/**'
       - 'scripts/checkpatch.pl'
       - 'scripts/checkpatch/**'
@@ -36,6 +42,8 @@ on:
       - 'scripts/schemas/hardening-schema.yaml'
       - 'scripts/tests/compliance/**'
       - 'scripts/tests/hardenconfig/**'
+      - 'scripts/tests/zvisor/**'
+      - 'scripts/zvisor/**'
       - 'samples/net/zperf/scripts/**'
       - '.github/workflows/scripts_tests.yml'
 
@@ -95,4 +103,4 @@ jobs:
           echo "Run script tests"
           pytest ./scripts/build ./scripts/checkpatch ./scripts/cmake ./scripts/coredump/tests \
               ./scripts/kconfig ./scripts/tests/hardenconfig ./samples/net/zperf/scripts \
-              ./scripts/tests/compliance
+              ./scripts/tests/compliance ./scripts/tests/zvisor
