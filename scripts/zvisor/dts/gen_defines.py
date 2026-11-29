@@ -102,7 +102,11 @@ def emit_vm(
         _emit_variadic(
             lines,
             f"ZVISOR_DT_VDEV_CONFIGS_DEFINE({vm_name},",
-            [f"ZVISOR_DT_VDEV_CONFIG({device.irq or 0}, {device.priority})" for device in devices],
+            [
+                f"ZVISOR_DT_VDEV_CONFIG({device.irq or 0}, {device.priority}, "
+                f"{str(device.irq_edge).lower()}, {device.group_id}U)"
+                for device in devices
+            ],
         )
         _emit_variadic(
             lines,

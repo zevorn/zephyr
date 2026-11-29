@@ -784,6 +784,7 @@ static int update_device_irqs(const struct zvisor_vm *vm,
 	struct zvisor_vm_arch *arch = zvisor_arm64_vm_arch(vm);
 	uint64_t configured = 0U;
 	uint64_t levels = 0U;
+	uint64_t pulsed = 0U;
 	uint64_t asserted;
 	int ret = 0;
 
@@ -819,12 +820,28 @@ static int update_device_irqs(const struct zvisor_vm *vm,
 			ret = -EINVAL;
 			goto out;
 		}
+		if (vdev->config->irq_edge) {
+			if (api->irq_pending(vdev->data->instance)) {
+				pulsed |= BIT64(irq);
+			}
+			continue;
+		}
 		configured |= BIT64(irq);
 		if (api->irq_pending(vdev->data->instance)) {
 			levels |= BIT64(irq);
 		}
 	}
 	for (uint32_t irq = ARM64_GIC_SPI_BASE; irq < GICV3_VIRT_IRQ_COUNT; irq++) {
+		if ((pulsed & BIT64(irq)) != 0U) {
+			ret = gicv3_virt_irq_set_level(&arch->vgic.state, irq, true);
+			if (ret == 0) {
+				ret = gicv3_virt_irq_set_level(&arch->vgic.state, irq, false);
+			}
+			if (ret != 0) {
+				goto out;
+			}
+			continue;
+		}
 		if ((configured & BIT64(irq)) == 0U) {
 			continue;
 		}
@@ -834,7 +851,7 @@ static int update_device_irqs(const struct zvisor_vm *vm,
 			goto out;
 		}
 	}
-	asserted = levels & ~arch->dev_irq.levels;
+	asserted = (levels & ~arch->dev_irq.levels) | pulsed;
 
 	arch->dev_irq.levels = levels;
 	if (asserted != 0U) {

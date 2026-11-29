@@ -76,10 +76,12 @@
 	BUILD_ASSERT(ARRAY_SIZE(vm_sym##_vcpus) <= CONFIG_MP_MAX_NUM_CPUS,                        \
 		     "vCPU count exceeds CONFIG_MP_MAX_NUM_CPUS")
 
-#define ZVISOR_DT_VDEV_CONFIG(irq_val, prio_val)                                                   \
+#define ZVISOR_DT_VDEV_CONFIG(irq_val, prio_val, edge_val, group_val)                              \
 	{                                                                                          \
 		.irq = (irq_val),                                                                  \
 		.irq_priority = (prio_val),                                                        \
+		.irq_edge = (edge_val),                                                            \
+		.group_id = (group_val),                                                           \
 	}
 
 #define ZVISOR_DT_VDEV_CONFIGS_DEFINE(vm_sym, ...)                                                 \

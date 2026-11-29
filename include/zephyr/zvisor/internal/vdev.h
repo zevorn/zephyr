@@ -79,10 +79,15 @@ struct zvisor_vdev_api {
 	/**
 	 * @brief Return whether the device has a pending interrupt.
 	 *
+	 * For level-triggered devices (@c irq_edge is false), returns the
+	 * current asserted level. For edge-triggered devices (@c irq_edge is
+	 * true), returning true consumes one latched pulse so the architecture
+	 * backend injects a rising-edge virtual SPI.
+	 *
 	 * Devices whose interrupt state changes asynchronously outside a Guest
 	 * MMIO handler must notify the VM via zvisor_vm_wake() so the
-	 * architecture backend resamples pending levels before the next Guest
-	 * entry.
+	 * architecture backend resamples pending interrupts before the next
+	 * Guest entry.
 	 *
 	 * @param instance Backend instance.
 	 *
@@ -174,6 +179,10 @@ struct zvisor_vdev_config {
 	uint32_t irq;
 	/** Guest-visible interrupt priority. */
 	uint8_t irq_priority;
+	/** True when @c irq uses edge-triggered pulse injection. */
+	bool irq_edge;
+	/** Cross-VM peer group identifier for shared virtual devices. */
+	uint32_t group_id;
 };
 
 /** Mutable virtual device state. */

@@ -1418,7 +1418,7 @@ def test_defines_emulated_device_windows(tmp_path):
     vms = render(resolve_pt(tmp_path, arm_timer_source()))
     # The timer has no register window, so the GIC is the only vdev.
     assert "ZVISOR_DT_VDEVS_DEFINE(zvisor_vm_0, 1," in vms
-    assert "ZVISOR_DT_VDEV_CONFIG(0, 160)" in vms
+    assert "ZVISOR_DT_VDEV_CONFIG(0, 160, false, 0U)" in vms
     assert (
         'ZVISOR_DT_VDEV_ENTRY(zvisor_vm_0, "/interrupt-controller@8000000", "arm,gic-v3", 0)' in vms
     )
