@@ -40,6 +40,9 @@ _ASM_FILE_PROLOGUE
 	.cfi_startproc
 	.cfi_def_cfa_offset 0
 
+	/* Checked below: the stub must fit one 128-byte vector slot. */
+.Lexc_entry\@:
+
 	sub	sp, sp, ___esf_t_SIZEOF
 	.cfi_adjust_cfa_offset ___esf_t_SIZEOF
 
@@ -110,11 +113,12 @@ _ASM_FILE_PROLOGUE
 
 #ifdef CONFIG_ARM64_GUEST_CTX
 	/*
-	 * The EL1 guest context backend avoids lazy FPU ownership and saves FP/SIMD
-	 * eagerly in the exception frame before any C handler runs.
+	 * Preserve the interrupted FP/SIMD state before any C handler runs.
+	 * The helper keeps the outermost state in the thread context and the
+	 * nested ones in bounded per-CPU slots, so the frame keeps its EL1
+	 * size and the vector slot stays within 128 bytes.
 	 */
-	add	x0, sp, ___esf_t_fp_simd_OFFSET
-	bl	z_arm64_fpu_save
+	bl	z_arm64_fpu_guest_enter
 #elif defined(CONFIG_FPU_SHARING)
 	bl	z_arm64_fpu_enter_exc
 #endif
@@ -125,6 +129,10 @@ _ASM_FILE_PROLOGUE
 #ifdef CONFIG_FRAME_POINTER
 	.cfi_offset 29, (___esf_t_fp_OFFSET - ___esf_t_SIZEOF)
 #endif
+
+	.if (. - .Lexc_entry\@) > 128
+	.error "exception entry stub exceeds one vector slot"
+	.endif
 
 .endm
 
@@ -229,12 +237,19 @@ SECTION_SUBSEC_FUNC(exc_vector_table,_vector_table_section,_vector_table)
 
 	/* Lower EL using AArch64 / Synchronous */
 	.align 7
+#ifdef CONFIG_ARM64_GUEST_CTX
+	b	arm64_guest_sync_exit
+#else
 	z_arm64_enter_exc x0, x1, el0
 	b	z_arm64_sync_exc
 	.cfi_endproc
+#endif
 
 	/* Lower EL using AArch64 / IRQ */
 	.align 7
+#ifdef CONFIG_ARM64_GUEST_CTX
+	b	arm64_guest_irq_exit
+#else
 	z_arm64_enter_exc x0, x1, el0
 #ifdef CONFIG_GEN_SW_ISR_TABLE
 	b 	_isr_wrapper
@@ -242,32 +257,57 @@ SECTION_SUBSEC_FUNC(exc_vector_table,_vector_table_section,_vector_table)
 	b	z_irq_spurious
 #endif
 	.cfi_endproc
+#endif
 
 	/* Lower EL using AArch64 / FIQ */
 	.align 7
+#ifdef CONFIG_ARM64_GUEST_CTX
+	b	arm64_guest_fiq_exit
+#else
 	b	.
+#endif
 
 	/* Lower EL using AArch64 / SError */
 	.align 7
+#ifdef CONFIG_ARM64_GUEST_CTX
+	b	arm64_guest_serror_exit
+#else
 	z_arm64_enter_exc x0, x1, el0
 	b	z_arm64_serror
 	.cfi_endproc
+#endif
 
 	/* Lower EL using AArch32 / Synchronous */
 	.align 7
+#ifdef CONFIG_ARM64_GUEST_CTX
+	b	arm64_guest_sync_exit
+#else
 	b	.
+#endif
 
 	/* Lower EL using AArch32 / IRQ */
 	.align 7
+#ifdef CONFIG_ARM64_GUEST_CTX
+	b	arm64_guest_irq_exit
+#else
 	b	.
+#endif
 
 	/* Lower EL using AArch32 / FIQ */
 	.align 7
+#ifdef CONFIG_ARM64_GUEST_CTX
+	b	arm64_guest_fiq_exit
+#else
 	b	.
+#endif
 
 	/* Lower EL using AArch32 / SError */
 	.align 7
+#ifdef CONFIG_ARM64_GUEST_CTX
+	b	arm64_guest_serror_exit
+#else
 	b	.
+#endif
 
 #if defined(CONFIG_DEBUG_COREDUMP_SMP_FREEZE_CPUS) && defined(CONFIG_EXTRA_EXCEPTION_INFO)
 /*
@@ -412,6 +452,9 @@ z_arm64_exit_exc_fpu_done:
 	mov	x1, #TPIDRROEL0_EXC_UNIT
 	orr	x2, x0, #TPIDRROEL0_IN_EL0
 	csel	x0, x2, x0, eq
+#ifdef CONFIG_ARM64_GUEST_CTX
+	lsr	x3, x0, #TPIDRROEL0_EXC_SHIFT
+#endif
 	sub	x0, x0, x1
 	msr	tpidrro_el0, x0
 
@@ -424,8 +467,8 @@ z_arm64_exit_exc_fpu_done:
 
 #ifdef CONFIG_ARM64_GUEST_CTX
 	/* No C code may execute after restoring the interrupted FP/SIMD state. */
-	add	x0, sp, ___esf_t_fp_simd_OFFSET
-	bl	z_arm64_fpu_restore
+	mov	x0, x3
+	bl	z_arm64_fpu_guest_exit
 #endif
 
 	ldp	x0, x1, [sp, ___esf_t_x0_x1_OFFSET]
@@ -455,3 +498,79 @@ z_arm64_exit_exc_fpu_done:
 	 */
 	.cfi_endproc
 	eret
+
+#ifdef CONFIG_ARM64_GUEST_CTX
+/*
+ * Save the FP/SIMD state interrupted by the exception being entered.
+ *
+ * The outermost exception saved the current thread context. Deeper
+ * exceptions use one per-CPU slot each; exceeding the bounded number of
+ * slots leaves the state untouched and flags the condition.
+ *
+ * Called from z_arm64_enter_exc after the ESF is built, so all caller-saved
+ * registers are free.
+ */
+GTEXT(z_arm64_fpu_guest_enter)
+SECTION_FUNC(TEXT, z_arm64_fpu_guest_enter)
+	mrs	x3, tpidrro_el0
+	lsr	x3, x3, #TPIDRROEL0_EXC_SHIFT
+	cmp	x3, #1
+	b.ne	1f
+	get_current_thread x0, 2f
+	add	x0, x0, #thread_offset_to_saved_fp_context
+	b	z_arm64_fpu_save
+1:
+	get_cpu	x0
+	sub	x3, x3, #2
+	cmp	x3, #CONFIG_ARM64_GUEST_NESTED_FP_SLOTS
+	b.hs	3f
+	add	x0, x0, #_cpu_offset_to_nested_fp
+	mov	x1, #__z_arm64_fp_context_SIZEOF
+	madd	x0, x3, x1, x0
+	b	z_arm64_fpu_save
+3:
+	/*
+	 * No slot can preserve the interrupted FP/SIMD state any more.
+	 * Record the condition and stop instead of silently corrupting the
+	 * outer context, which would also happen without CONFIG_ASSERT.
+	 */
+	get_cpu	x0
+	mov	x1, #1
+	strb	w1, [x0, #_cpu_offset_to_nested_fp_overflow]
+	mov	x1, sp
+	mov	x0, #0		/* K_ERR_CPU_EXCEPTION */
+	bl	z_arm64_fatal_error
+	/*
+	 * Returning would resume the interrupted context with an FP/SIMD state
+	 * that was never preserved. Halt as an unreturnable failsafe.
+	 */
+	mov	x0, #0		/* K_ERR_CPU_EXCEPTION */
+	b	arch_system_halt
+2:
+	ret
+
+/*
+ * Restore the FP/SIMD state for the exception that is being left.
+ *
+ * @param x0 exception depth before the decrement performed by the caller.
+ */
+GTEXT(z_arm64_fpu_guest_exit)
+SECTION_FUNC(TEXT, z_arm64_fpu_guest_exit)
+	mov	x3, x0
+	cmp	x3, #1
+	b.ne	1f
+	get_current_thread x0, 2f
+	add	x0, x0, #thread_offset_to_saved_fp_context
+	b	z_arm64_fpu_restore
+1:
+	get_cpu	x0
+	sub	x3, x3, #2
+	cmp	x3, #CONFIG_ARM64_GUEST_NESTED_FP_SLOTS
+	b.hs	2f
+	add	x0, x0, #_cpu_offset_to_nested_fp
+	mov	x1, #__z_arm64_fp_context_SIZEOF
+	madd	x0, x3, x1, x0
+	b	z_arm64_fpu_restore
+2:
+	ret
+#endif /* CONFIG_ARM64_GUEST_CTX */

@@ -14,5 +14,5 @@ if(CONFIG_ARM64_GUEST_CTX)
     INCLUDES ${ZEPHYR_BASE}/arch/common/include
     DEPENDS heap_constants
   )
-  zephyr_library_sources(switch.c)
+  zephyr_library_sources(switch.c switch.S)
 endif()

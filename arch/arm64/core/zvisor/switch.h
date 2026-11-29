@@ -30,6 +30,8 @@ int arm64_guest_ctx_init(struct arm64_guest_ctx *ctx,
 			 unsigned int lcpu, uint64_t vmpidr,
 			 uint64_t entry_gpa);
 
+int arm64_guest_enter(struct arm64_guest_ctx *ctx);
+
 /** @endcond */
 
 #endif /* CONFIG_ARM64_GUEST_CTX */
