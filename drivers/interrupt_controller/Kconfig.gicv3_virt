@@ -7,8 +7,9 @@ config GIC_V3_VIRT
 	select EXPERIMENTAL
 	help
 	  Provide a shared distributor, per-vCPU redistributors and CPU
-	  interfaces, SGIs, PPIs and 32 virtual SPIs. Device models can
-	  assert level interrupts without assigning physical sources.
+	  interfaces, SGIs, PPIs, up to 64 guest-only virtual SPIs
+	  (GICV3_VIRT_VIRTUAL_SPI_MAX), and direct physical SPI ownership
+	  routing across INTIDs 32-1019.
 
 config GIC_V3_VIRT_TEST_HOOKS
 	bool "Expose virtual GICv3 test hooks"

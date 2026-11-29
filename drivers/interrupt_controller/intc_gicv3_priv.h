@@ -319,7 +319,9 @@ void its_rdist_invall(void);
 
 /*
  * Serializes read-modify-write updates of the shared physical distributor
- * configuration. It is safe from thread and ISR context.
+ * configuration.  It is safe from thread and ISR context.  A vGIC instance
+ * lock may be held while taking this lock, so code holding this lock must
+ * never acquire a vGIC instance lock.
  */
 k_spinlock_key_t arm_gic_dist_cfg_lock(void);
 void arm_gic_dist_cfg_unlock(k_spinlock_key_t key);
