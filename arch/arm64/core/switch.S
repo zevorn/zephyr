@@ -63,7 +63,21 @@ SECTION_FUNC(TEXT, z_arm64_context_switch)
 	orr	x4, x4, x2, lsl #TPIDRROEL0_EXC_SHIFT
 	msr	tpidrro_el0, x4
 
-#ifdef CONFIG_FPU_SHARING
+#ifdef CONFIG_ARM64_GUEST_CTX
+	/*
+	 * A thread suspended outside an exception owns its live FP/SIMD state.
+	 * Threads interrupted by an exception already saved their state at
+	 * exception entry; saving the live registers here would overwrite it
+	 * with the ISR context.
+	 */
+	ldrb	w2, [x1, #_thread_offset_to_exception_depth]
+	cbnz	w2, 1f
+	stp	x0, x1, [sp, #-16]!
+	add	x0, x1, #thread_offset_to_saved_fp_context
+	bl	z_arm64_fpu_save
+	ldp	x0, x1, [sp], #16
+1:
+#elif defined(CONFIG_FPU_SHARING)
 	/*
 	 * Do this after tpidrro_el0 is updated with the new exception
 	 * depth value, and before old->switch_handle is updated (making
@@ -127,6 +141,11 @@ SECTION_FUNC(TEXT, z_arm64_context_switch)
 	ldp	x4, lr, [x0, #_thread_offset_to_callee_saved_sp_elx_lr]
 	mov	sp, x4
 
+#ifdef CONFIG_ARM64_GUEST_CTX
+	/* Keep the new thread pointer and its return address on its own stack. */
+	stp	x0, lr, [sp, #-16]!
+#endif
+
 #if defined(CONFIG_ARM64_SAFE_EXCEPTION_STACK)
 	/* arch_curr_cpu()->arch.current_stack_limit = thread->arch.stack_limit */
 	get_cpu	x4
@@ -144,6 +163,21 @@ SECTION_FUNC(TEXT, z_arm64_context_switch)
 	str	lr, [sp, #-16]!
 	bl	z_thread_mark_switched_in
 	ldr	lr, [sp], #16
+#endif
+
+#ifdef CONFIG_ARM64_GUEST_CTX
+	/*
+	 * Only a thread suspended outside an exception restores its FP/SIMD
+	 * state here. A thread suspended inside an exception keeps its state
+	 * until z_arm64_exit_exc unwinds the exception frame.
+	 */
+	ldr	x0, [sp]
+	ldrb	w4, [x0, #_thread_offset_to_exception_depth]
+	cbnz	w4, 2f
+	add	x0, x0, #thread_offset_to_saved_fp_context
+	bl	z_arm64_fpu_restore
+2:
+	ldp	x0, lr, [sp], #16
 #endif
 
 	/* Return to arch_switch() or _isr_wrapper() */

@@ -37,6 +37,27 @@ config ARM64_GUEST_CTX
 	  exit. The caller supplies its initial registers and finalized Stage-2
 	  context and runs on the assigned physical CPU.
 
+	  This backend preserves FP/SIMD state eagerly across exceptions and
+	  thread switches instead of using lazy FPU sharing, which excludes the
+	  Zephyr FPU and SVE API, userspace, pointer authentication, and branch
+	  target identification.
+
+if ARM64_GUEST_CTX
+
+config ARM64_GUEST_NESTED_FP_SLOTS
+	int "Nested FP/SIMD save slots"
+	default 4
+	range 1 8
+	help
+	  Number of nested Host exceptions whose interrupted FP/SIMD state is
+	  preserved. The outermost exception uses the current thread context
+	  and each deeper exception consumes one slot. Exceeding this bound
+	  immediately triggers a fatal CPU exception instead of leaving the
+	  interrupted FP/SIMD registers untouched; CONFIG_ASSERT is not
+	  required.
+
+endif # ARM64_GUEST_CTX
+
 config ARM64_VTIMER
 	bool "Virtual ARM architectural timer state"
 	depends on ARM64

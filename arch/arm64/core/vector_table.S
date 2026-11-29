@@ -108,7 +108,14 @@ _ASM_FILE_PROLOGUE
 	add	\xreg0, \xreg0, \xreg1
 	msr	tpidrro_el0, \xreg0
 
-#ifdef CONFIG_FPU_SHARING
+#ifdef CONFIG_ARM64_GUEST_CTX
+	/*
+	 * The EL1 guest context backend avoids lazy FPU ownership and saves FP/SIMD
+	 * eagerly in the exception frame before any C handler runs.
+	 */
+	add	x0, sp, ___esf_t_fp_simd_OFFSET
+	bl	z_arm64_fpu_save
+#elif defined(CONFIG_FPU_SHARING)
 	bl	z_arm64_fpu_enter_exc
 #endif
 
@@ -413,6 +420,12 @@ z_arm64_exit_exc_fpu_done:
 	ldr	x0, [sp, ___esf_t_sp_el0_OFFSET]
 	msr	sp_el0, x0
 1:
+#endif
+
+#ifdef CONFIG_ARM64_GUEST_CTX
+	/* No C code may execute after restoring the interrupted FP/SIMD state. */
+	add	x0, sp, ___esf_t_fp_simd_OFFSET
+	bl	z_arm64_fpu_restore
 #endif
 
 	ldp	x0, x1, [sp, ___esf_t_x0_x1_OFFSET]

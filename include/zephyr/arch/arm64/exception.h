@@ -18,6 +18,7 @@
 
 #ifdef _ASMLANGUAGE
 #else
+#include <zephyr/arch/arm64/thread.h>
 #include <zephyr/types.h>
 
 #ifdef __cplusplus
