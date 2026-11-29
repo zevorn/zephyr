@@ -23,8 +23,50 @@
 #define GICV3_VIRT_MAX_LRS            16U
 #define GICV3_VIRT_MAX_APRS           4U
 
+#define GICV3_VIRT_TYPER_ID_BITS      10U
+#define GICV3_VIRT_TYPER_NO1N         (UINT32_C(1) << 25U)
+#define GICV3_VIRT_TYPER_A3V          (UINT32_C(1) << 24U)
+#define GICV3_VIRT_TYPER              \
+	(((GICV3_VIRT_TYPER_ID_BITS - 1U) << 19U) | \
+	 GICV3_VIRT_TYPER_NO1N | GICV3_VIRT_TYPER_A3V | 1U)
+#define GICV3_VIRT_IIDR               0x0000043bU
+#define GICV3_VIRT_ID_BASE            0x0000ffd0U
+#define GICV3_VIRT_ID_LAST            0x0000fffcU
+#define GICV3_VIRT_ID_PIDR0_INDEX     4U
+#define GICV3_VIRT_ID_PIDR2_INDEX     6U
+#define GICV3_VIRT_ARCH_REVISION      3U
+#define GICV3_VIRT_PIDR0_DIST         0x92U
+#define GICV3_VIRT_PIDR0_REDIST       0x93U
+#define GICV3_VIRT_DISTRIBUTOR_NS     (1U << 5U)
+#define GICV3_VIRT_REDIST_TYPER_LAST  BIT64(4)
+#define GICV3_VIRT_REDIST_TYPER_AFFINITY_SHIFT 32U
 #define GICV3_VIRT_ICC_SRE_DEFAULT \
 	(ICC_SRE_ELx_SRE_BIT | ICC_SRE_ELx_DIB_BIT | ICC_SRE_ELx_DFB_BIT)
+
+#define GICV3_VIRT_GICD_CTLR          0x0000U
+#define GICV3_VIRT_GICD_TYPER         0x0004U
+#define GICV3_VIRT_GICD_IIDR          0x0008U
+#define GICV3_VIRT_GICD_TYPER2        0x000cU
+#define GICV3_VIRT_GICD_STATUSR       0x0010U
+#define GICV3_VIRT_GICD_IGROUPR       0x0080U
+#define GICV3_VIRT_GICD_ISENABLER     0x0100U
+#define GICV3_VIRT_GICD_ICENABLER     0x0180U
+#define GICV3_VIRT_GICD_ISPENDR       0x0200U
+#define GICV3_VIRT_GICD_ICPENDR       0x0280U
+#define GICV3_VIRT_GICD_ISACTIVER     0x0300U
+#define GICV3_VIRT_GICD_ICACTIVER     0x0380U
+#define GICV3_VIRT_GICD_IPRIORITYR    0x0400U
+#define GICV3_VIRT_GICD_ICFGR         0x0c00U
+#define GICV3_VIRT_GICD_IGROUPMODR    0x0d00U
+
+#define GICV3_VIRT_GICR_CTLR          0x0000U
+#define GICV3_VIRT_GICR_IIDR          0x0004U
+#define GICV3_VIRT_GICR_TYPER         0x0008U
+#define GICV3_VIRT_GICR_STATUSR       0x0010U
+#define GICV3_VIRT_GICR_WAKER         0x0014U
+#define GICV3_VIRT_GICR_PWRR          0x0024U
+#define GICV3_VIRT_GICR_PROPBASER     0x0070U
+#define GICV3_VIRT_GICR_PENDBASER     0x0078U
 
 struct gicv3_cpuif_state {
 	uint64_t icc_sre_el1;
@@ -131,6 +173,16 @@ static inline bool gicv3_lr_matches_irq(uint64_t lr, uint32_t irq)
 	return ((lr & ICH_LR_EL2_STATE_MASK) != 0ULL) &&
 	       (gicv3_lr_vintid(lr) == irq);
 }
+
+uint64_t gicv3_access_mask(size_t size);
+bool gicv3_mmio_access_size_valid(size_t size);
+bool gicv3_reg_word(uint32_t offset, uint32_t base, size_t count,
+		    size_t size, size_t *index);
+bool gicv3_priority_read(const uint8_t *priority, size_t count,
+			 uint32_t offset, size_t size, uint64_t *value);
+bool gicv3_priority_write(uint8_t *priority, size_t count,
+			  uint32_t offset, size_t size, uint64_t value);
+bool gicv3_id_read(uint32_t offset, uint8_t pidr0, uint64_t *value);
 
 bool gicv3_irq_is_active_locked(
 	const struct gicv3_state *gic, uint32_t cpu, uint32_t irq);

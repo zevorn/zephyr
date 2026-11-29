@@ -21,6 +21,8 @@ extern "C" {
 
 /** @cond INTERNAL_HIDDEN */
 
+#define GICV3_VIRT_GICR_FRAME_SIZE 0x00020000U
+#define GICV3_VIRT_GICR_SGI_BASE  0x00010000U
 #define GICV3_VIRT_IRQ_COUNT      64U
 
 /* The concrete layout remains private to the driver. */
@@ -95,6 +97,20 @@ bool gicv3_virt_irq_is_active(struct gicv3_virt_state *gic,
 				  uint32_t cpu, uint32_t irq);
 int gicv3_virt_irq_set_level(struct gicv3_virt_state *gic,
 			      uint32_t irq, bool asserted);
+
+bool gicv3_virt_gicd_mmio_read(struct gicv3_virt_state *gic,
+				  uint32_t offset, size_t size,
+				  uint64_t *value);
+bool gicv3_virt_gicd_mmio_write(struct gicv3_virt_state *gic,
+				   uint32_t offset, size_t size,
+				   uint64_t value);
+bool gicv3_virt_gicr_mmio_read(struct gicv3_virt_state *gic,
+				  uint32_t offset, size_t size,
+				  uint64_t *value);
+bool gicv3_virt_gicr_mmio_write(struct gicv3_virt_state *gic,
+				   uint32_t offset, size_t size,
+				   uint64_t value,
+				   uint32_t *cleared_ppis);
 
 /** @endcond */
 
