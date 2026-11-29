@@ -20,7 +20,7 @@
 _ASM_FILE_PROLOGUE
 
 /*
- * Save volatile registers, LR, SPSR_EL1 and ELR_EL1
+ * Save volatile registers, LR, SPSR_ELn and ELR_ELn
  *
  * Save the volatile registers and LR on the process stack. This is
  * needed if the thread is switched out because they can be clobbered by the
@@ -80,8 +80,13 @@ _ASM_FILE_PROLOGUE
 	str	x29, [sp, ___esf_t_fp_OFFSET]
 #endif
 
+#ifdef CONFIG_ARM64_KERNEL_EL2
+	mrs	\xreg0, spsr_el2
+	mrs	\xreg1, elr_el2
+#else
 	mrs	\xreg0, spsr_el1
 	mrs	\xreg1, elr_el1
+#endif
 	stp	\xreg0, \xreg1, [sp, ___esf_t_spsr_elr_OFFSET]
 
 #ifdef CONFIG_ARM64_SAFE_EXCEPTION_STACK
@@ -359,7 +364,7 @@ SECTION_FUNC(TEXT, z_arm64_quick_stack_check)
 #endif
 
 /*
- * Restore volatile registers, LR, SPSR_EL1 and ELR_EL1
+ * Restore volatile registers, LR, SPSR_ELn and ELR_ELn
  *
  * This is the common exit point for z_arm64_sync_exc() and _isr_wrapper().
  */
@@ -386,8 +391,13 @@ z_arm64_exit_exc_fpu_done:
 #endif
 
 	ldp	x0, x1, [sp, ___esf_t_spsr_elr_OFFSET]
+#ifdef CONFIG_ARM64_KERNEL_EL2
+	msr	spsr_el2, x0
+	msr	elr_el2, x1
+#else
 	msr	spsr_el1, x0
 	msr	elr_el1, x1
+#endif
 
 	/* Restore the kernel/user mode flag and decrement exception depth */
 	tst	x0, #SPSR_MODE_MASK	/* EL0 == 0 */
@@ -432,4 +442,3 @@ z_arm64_exit_exc_fpu_done:
 	 */
 	.cfi_endproc
 	eret
-

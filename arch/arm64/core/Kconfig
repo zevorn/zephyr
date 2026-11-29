@@ -345,6 +345,17 @@ config ARM64_SET_VMPIDR_EL2
 	  This register may already be set by bootloader at the EL2 stage, if
 	  not, Zephyr should set it.
 
+config ARM64_KERNEL_EL2
+	bool
+	depends on ARM_MMU
+	depends on CPU_CORTEX_A
+	depends on MMU_PAGE_SIZE = 0x1000
+	help
+	  Keep the Zephyr kernel at non-VHE EL2 after reset. This is intended for
+	  Zephyr based hypervisor bring-up where Zephyr owns the CPU
+	  virtualization state and guest operating systems run at lower
+	  exception levels.
+
 if ARM_MMU
 
 choice ARM64_PAGE_SIZE
