@@ -365,7 +365,20 @@ void arch_flush_fpu_ipi(unsigned int cpu)
  */
 void arch_spin_relax(void)
 {
-	atomic_t *pending = &fpu_flush_requests[_current_cpu->id].pending;
+	atomic_t *pending;
+
+	/*
+	 * A preemptible thread may migrate between the CPU id read below and
+	 * the FPU update. Such callers do not hold the FPU invariant this
+	 * helper repairs, so skip the per-CPU work instead of reading a
+	 * potentially stale _current_cpu.
+	 */
+	if (z_smp_cpu_mobile()) {
+		arch_nop();
+		return;
+	}
+
+	pending = &fpu_flush_requests[_current_cpu->id].pending;
 
 	if (atomic_get(pending) && atomic_clear(pending)) {
 		/* Consume before flushing so concurrent requests stay visible.
@@ -481,18 +494,29 @@ void z_arm64_coredump_freeze_ipi_handler(const void *unused)
 		uint64_t *irq_stack_top = (uint64_t *)arch_curr_cpu()->irq_stack;
 		uintptr_t orig_esf = (uintptr_t)irq_stack_top[-2];
 
-		memcpy(&fc->esf, (void *)orig_esf, sizeof(fc->esf));
+		if (orig_esf != 0U) {
+			memcpy(&fc->esf, (void *)orig_esf, sizeof(fc->esf));
 
-		/*
-		 * Same convention as arch_coredump_info_dump(): the
-		 * pre-exception SP sits right above the ESF on the real
-		 * stack. Must be computed from the ESF's *original* address
-		 * (orig_esf) here, not from &fc->esf after the memcpy above --
-		 * that's a separate, unrelated static buffer, and doing the
-		 * same "+sizeof(esf)" arithmetic on its address would land
-		 * inside frozen_cpu[] itself rather than on the real stack.
-		 */
-		fc->sp = orig_esf + sizeof(fc->esf);
+			/*
+			 * Same convention as arch_coredump_info_dump(): the
+			 * pre-exception SP sits right above the ESF on the real
+			 * stack. Must be computed from the ESF's *original*
+			 * address (orig_esf) here, not from &fc->esf after the
+			 * memcpy above -- that's a separate, unrelated static
+			 * buffer, and doing the same "+sizeof(esf)" arithmetic
+			 * on its address would land inside frozen_cpu[] itself
+			 * rather than on the real stack.
+			 */
+			fc->sp = orig_esf + sizeof(fc->esf);
+		} else {
+			/*
+			 * No dispatch frame is published at the top of the
+			 * IRQ stack yet. Record an empty context instead of
+			 * dereferencing whatever the slot happens to hold.
+			 */
+			memset(&fc->esf, 0, sizeof(fc->esf));
+			fc->sp = 0U;
+		}
 	}
 
 	fc->thread = arch_curr_cpu()->current;
