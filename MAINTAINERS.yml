@@ -8184,6 +8184,7 @@ ZVisor:
     - tests/arch/arm64/stage2/
     - tests/arch/arm64/vtimer/
     - tests/arch/arm64/zvisor_sysreg/
+    - doc/services/virtualization/zvisor.rst
   labels:
     - "area: Virtualization"
   tests:
