@@ -11,6 +11,7 @@
 
 #include <zephyr/arch/arm64/cpu.h>
 #include <stdint.h>
+#include <zephyr/toolchain.h>
 
 /** @cond INTERNAL_HIDDEN */
 
