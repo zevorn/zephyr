@@ -825,6 +825,56 @@ ZTEST(gic_virt, test_edge_spi_resident_coalescing_and_retrigger)
 	zassert_ok(gicv3_virt_irq_set_level(&gic, 32U, false));
 }
 
+ZTEST(gic_virt, test_spi_set_pending_before_trigger_config)
+{
+	const struct gicv3_virt_spi_owner owner = {40U, 40U, 0xa0U};
+	const struct gicv3_virt_vspi vspi = {48U, 0xa0U};
+	const struct gicv3_virt_config config = {
+		.spis = &owner, .spi_count = 1U, .vspis = &vspi, .vspi_count = 1U,
+		.phys_affinities = affinities,
+		.affinity_count = ARRAY_SIZE(affinities),
+	};
+
+	/*
+	 * An edge latched while the SPI is still disabled with the reset
+	 * level configuration is delivered once after the Guest programs
+	 * GICD_ICFGR as edge and enables the SPI.
+	 */
+	zassert_equal(rd_dist(0xc08U), 0U);
+	zassert_ok(gicv3_virt_irq_set_pending(&gic, 32U));
+	zassert_ok(gicv3_virt_irq_set_pending(&gic, 32U));
+	zassert_equal(rd_dist(0x204U), BIT(0));
+	expect_lr0(0U, 0U, 0U);
+	wr_dist(0xc08U, 2U);
+	zassert_equal(rd_dist(0x204U), BIT(0));
+	wr_dist(0x104U, BIT(0));
+	expect_lr0(0U, 32U, ICH_LR_EL2_STATE_PENDING);
+	ack_and_save(0U, false);
+	expect_lr0(0U, 32U, ICH_LR_EL2_STATE_ACTIVE);
+	eoi_and_save(0U, NULL);
+	expect_lr0(0U, 0U, 0U);
+	zassert_equal(rd_dist(0x204U), 0U);
+
+	/* A latch on an enabled level SPI is not retracted by a deassert. */
+	wr_dist(0xc08U, 0U);
+	zassert_ok(gicv3_virt_irq_set_pending(&gic, 32U));
+	zassert_ok(gicv3_virt_irq_set_level(&gic, 32U, false));
+	zassert_equal(rd_dist(0x204U), BIT(0));
+	expect_lr0(0U, 32U, ICH_LR_EL2_STATE_PENDING);
+	ack_and_save(0U, false);
+	eoi_and_save(0U, NULL);
+	expect_lr0(0U, 0U, 0U);
+	zassert_equal(rd_dist(0x204U), 0U);
+
+	/* Only virtual SPIs of the VM can be latched. */
+	zassert_equal(gicv3_virt_irq_set_pending(NULL, 32U), -EINVAL);
+	zassert_equal(gicv3_virt_irq_set_pending(&gic, 31U), -EINVAL);
+	zassert_ok(gicv3_virt_configure(&gic, &config, 0U));
+	zassert_equal(gicv3_virt_irq_set_pending(&gic, 40U), -EINVAL);
+	zassert_equal(gicv3_virt_irq_set_pending(&gic, 47U), -EINVAL);
+	zassert_ok(gicv3_virt_irq_set_pending(&gic, 48U));
+}
+
 ZTEST(gic_virt, test_active_register_and_cpuif_deactivation)
 {
 	wr_dist(0x304U, BIT(0));

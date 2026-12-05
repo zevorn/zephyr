@@ -199,6 +199,24 @@ int gicv3_virt_irq_set_level(struct gicv3_virt_state *gic,
 			      uint32_t irq, bool asserted);
 
 /**
+ * @brief Latch one pending instance of a virtual SPI.
+ *
+ * The interrupt becomes pending as through a GICD_ISPENDR write, whatever
+ * trigger mode the Guest has programmed in GICD_ICFGR. The pending state
+ * survives a later GICD_ICFGR write and stays latched while the SPI is
+ * disabled, so an edge raised before the Guest configures the SPI is
+ * delivered once the Guest enables it. An instance that is already pending
+ * in a list register absorbs the new one.
+ *
+ * @param gic Virtual GIC instance owning the virtual SPI.
+ * @param irq Virtual SPI identifier.
+ *
+ * @retval 0 The SPI is pending.
+ * @retval -EINVAL NULL @p gic, or @p irq is not a virtual SPI of @p gic.
+ */
+int gicv3_virt_irq_set_pending(struct gicv3_virt_state *gic, uint32_t irq);
+
+/**
  * @brief Set or clear the level state of a private interrupt.
  *
  * A level-sensitive PPI remains pending while its level input is asserted.

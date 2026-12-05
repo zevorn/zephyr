@@ -1335,6 +1335,33 @@ int gicv3_virt_irq_set_level(struct gicv3_virt_state *gic,
 	return 0;
 }
 
+int gicv3_virt_irq_set_pending(struct gicv3_virt_state *gic, uint32_t irq)
+{
+	struct gicv3_state *state;
+	k_spinlock_key_t key;
+
+	if ((gic == NULL) || !gicv3_intid_is_spi(irq)) {
+		return -EINVAL;
+	}
+	state = gicv3_data(gic);
+	key = k_spin_lock(&state->lock);
+	if (!gicv3_spi_virtual(state, irq)) {
+		k_spin_unlock(&state->lock, key);
+		return -EINVAL;
+	}
+	/*
+	 * A software-pending instance does not depend on the trigger mode, so
+	 * it is neither dropped by a level deassert nor by the Guest changing
+	 * GICD_ICFGR.  A list register that is already pending owns the
+	 * delivery: make it software-owned instead of queueing a duplicate.
+	 */
+	if (!gicv3_promote_pending_lr_locked(state, 0U, irq)) {
+		state->spi_pending[gicv3_spi_word(irq)] |= gicv3_spi_mask(irq);
+	}
+	k_spin_unlock(&state->lock, key);
+	return 0;
+}
+
 bool gicv3_virt_irq_owned(struct gicv3_virt_state *gic, uint32_t intid)
 {
 	struct gicv3_state *state;
