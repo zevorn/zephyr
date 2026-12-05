@@ -358,8 +358,8 @@ Other notable changes
     accepts RGB565 pixels only; other pixel formats are not supported on this interface yet.
 
 * ZVisor provides an experimental ARM64 EL2 Host for statically partitioned
-  EL1 Guests. Devicetree defines CPU and memory ownership and Sysbuild packages
-  Zephyr Guest images. See
+  EL1 Guests. Devicetree defines CPU and memory ownership, Sysbuild packages
+  Zephyr Guest images, and the Host shell manages VM lifecycles. See
   :ref:`zvisor_hypervisor` for supported configurations and limitations.
 
 * Bluetooth

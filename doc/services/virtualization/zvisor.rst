@@ -39,8 +39,8 @@ Architecture
 .. code-block:: text
 
    Host (Zephyr at EL2)
-     ├── Host management / application          (public <zephyr/zvisor/zvisor.h>)
-     ├── ZVisor core (subsys/zvisor/)           (VM/vCPU lifecycle, vaddr, vdev)
+     ├── Host management / shell / application  (public <zephyr/zvisor/zvisor.h>)
+     ├── ZVisor core (subsys/zvisor/)           (VM/vCPU lifecycle, vaddr, vdev, shell)
      └── ARM64 EL2 backend (arch/arm64/core/zvisor/)
            ├── Stage-2 MMU & EL1 context switch
            ├── Virtual GICv3, virtual timer & PSCI 0.2
@@ -48,7 +48,7 @@ Architecture
                  │
    Guest (EL1) ──┴── vCPUs (pinned threads), Stage-2 RAM, vGICv3, vTimer, passthrough MMIO
 
-* **Host management CPU**: CPU0 runs Host management (system workqueue,
+* **Host management CPU**: CPU0 runs Host management (system workqueue, shell,
   logging) by default. VM vCPUs start on secondary CPUs unless
   :kconfig:option:`CONFIG_ZVISOR_VCPU_ON_CPU0` is enabled explicitly.
 * **VM resources**: the Host devicetree declares vCPU, memory and device assignments under
@@ -163,8 +163,8 @@ interrupt capacity against the VM assignment before embedding the image.
    include(${ZEPHYR_BASE}/cmake/modules/zvisor.cmake)
    zvisor_bind_sysbuild_guests(TARGET app)
 
-See :zephyr:code-sample:`zvisor-passthrough-uart` and
-:zephyr:code-sample:`zvisor-lifecycle`
+See :zephyr:code-sample:`zvisor-passthrough-uart`,
+:zephyr:code-sample:`zvisor-multi-vm`, and :zephyr:code-sample:`zvisor-lifecycle`
 for complete Sysbuild sample configurations.
 
 VM Lifecycle and Runtime Control
@@ -237,6 +237,35 @@ code manages VM startup and fault recovery through
            return 0;
    }
 
+Host shell commands
+===================
+
+Enable :kconfig:option:`CONFIG_ZVISOR_SHELL` to inspect and control VMs from
+the Host shell:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Command
+     - Action
+   * - ``zvisor architecture``
+     - Show the ZVisor architecture backend
+   * - ``zvisor status``
+     - Show the state and vCPU count of every VM and the CPU running the shell
+   * - ``zvisor minfo [vm]``
+     - Show Guest memory regions and permissions
+   * - ``zvisor devinfo [vm]``
+     - Show vCPU assignments, emulated devices, and passthrough devices
+   * - ``zvisor create <vm>`` / ``zvisor destroy <vm>``
+     - Allocate or release runtime resources (``DEFINED`` ↔ ``READY``)
+   * - ``zvisor start <vm>`` / ``zvisor stop <vm>`` / ``zvisor reset <vm>``
+     - Boot, stop, or reset a VM
+   * - ``zvisor wake <vm> [vcpu]``
+     - Wake one waiting vCPU, or every vCPU of the VM when ``vcpu`` is omitted
+
+Set :kconfig:option:`CONFIG_ZVISOR_SHELL_THREAD_CPU` to pin the UART shell
+thread, and with it every ``zvisor`` command, to one logical CPU at boot.
+
 Configuration
 *************
 
@@ -253,6 +282,8 @@ Key Kconfig options for the Host image:
 * :kconfig:option:`CONFIG_ZVISOR_VCPU_THREAD_PRIORITY` and
   :kconfig:option:`CONFIG_ZVISOR_VCPU_STACK_SIZE`: control vCPU thread priority
   and stack size.
+* :kconfig:option:`CONFIG_ZVISOR_SHELL`: enable the ``zvisor`` Host shell
+  commands.
 
 Limitations
 ***********

@@ -93,7 +93,7 @@ Running Guests
 ==============
 
 The board has no flash runner or emulator target. Run the image as the payload of a ZVisor Host;
-:zephyr:code-sample:`zvisor-passthrough-uart` and
+:zephyr:code-sample:`zvisor-passthrough-uart`, :zephyr:code-sample:`zvisor-multi-vm`, and
 :zephyr:code-sample:`zvisor-lifecycle` build a Host and its Zephyr Guests with Sysbuild.
 
 References
