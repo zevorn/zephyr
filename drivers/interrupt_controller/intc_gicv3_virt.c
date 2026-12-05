@@ -205,6 +205,19 @@ static void phys_unlock(k_spinlock_key_t key)
 	arm_gic_dist_cfg_unlock(key);
 }
 
+#if defined(CONFIG_GIC_V3_VIRT_TEST_HOOKS)
+/*
+ * Test hook: observe writes to the physical distributor without changing
+ * production behaviour.  A test provides a strong definition that records the
+ * offset; the default implementation does nothing.
+ */
+__weak void gicv3_dist_write_hook(uint32_t offset, uint32_t value)
+{
+	ARG_UNUSED(offset);
+	ARG_UNUSED(value);
+}
+#endif /* CONFIG_GIC_V3_VIRT_TEST_HOOKS */
+
 static inline mem_addr_t gicd_reg_addr(uint32_t offset)
 {
 	return (mem_addr_t)GIC_DIST_BASE + (mem_addr_t)offset;
@@ -223,6 +236,9 @@ static inline mem_addr_t gicd_irouter_addr(uint32_t intid)
 
 static void gicd_write(uint32_t offset, uint32_t value)
 {
+#if defined(CONFIG_GIC_V3_VIRT_TEST_HOOKS)
+	gicv3_dist_write_hook(offset, value);
+#endif
 	sys_write32(value, gicd_reg_addr(offset));
 }
 
@@ -1478,6 +1494,42 @@ int gicv3_irq_is_active_locked(const struct gicv3_state *gic,
 	}
 	return 0;
 }
+
+#if defined(CONFIG_GIC_V3_VIRT_TEST_HOOKS)
+void gicv3_virt_test_set_residency(struct gicv3_virt_state *gic, uint32_t cpu,
+				   bool resident, uint64_t mpidr)
+{
+	struct gicv3_state *state;
+	k_spinlock_key_t key;
+
+	if ((gic == NULL) || ((size_t)cpu >= gicv3_data(gic)->cpu_count)) {
+		return;
+	}
+
+	state = gicv3_data(gic);
+	key = k_spin_lock(&state->lock);
+	gicv3_cpu_data(state, cpu)->cpuif.resident = resident;
+	gicv3_cpu_data(state, cpu)->cpuif.resident_mpidr = resident ? mpidr : 0ULL;
+	k_spin_unlock(&state->lock, key);
+}
+
+void gicv3_virt_test_set_rss(struct gicv3_virt_state *gic, bool gicd_rss,
+			     bool cpuif_rss)
+{
+	struct gicv3_state *state;
+	k_spinlock_key_t key;
+
+	if (gic == NULL) {
+		return;
+	}
+
+	state = gicv3_data(gic);
+	key = k_spin_lock(&state->lock);
+	state->gicd_rss = gicd_rss;
+	state->cpuif_rss = cpuif_rss;
+	k_spin_unlock(&state->lock, key);
+}
+#endif /* CONFIG_GIC_V3_VIRT_TEST_HOOKS */
 
 int gicv3_virt_irq_is_active(struct gicv3_virt_state *gic,
 			     uint32_t cpu, uint32_t intid, bool *active)

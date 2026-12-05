@@ -10,3 +10,11 @@ config GIC_V3_VIRT
 	  interfaces, SGIs, PPIs, up to 64 guest-only virtual SPIs
 	  (GICV3_VIRT_VIRTUAL_SPI_MAX), and direct physical SPI ownership
 	  routing across INTIDs 32-1019.
+
+config GIC_V3_VIRT_TEST_HOOKS
+	bool "Expose virtual GICv3 test hooks"
+	depends on GIC_V3_VIRT
+	depends on ZTEST
+	help
+	  Expose internal physical distributor write hooks used by driver unit
+	  tests. Production builds must leave this disabled.
