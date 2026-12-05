@@ -352,6 +352,16 @@ config ARM64_SET_VMPIDR_EL2
 	  This register may already be set by bootloader at the EL2 stage, if
 	  not, Zephyr should set it.
 
+config ARM64_SET_CNTFRQ_EL0
+	bool "Set CNTFRQ_EL0 at the highest implemented exception level"
+	default y
+	help
+	  Program CNTFRQ_EL0 with CONFIG_SYS_CLOCK_HW_CYCLES_PER_SEC during
+	  reset when Zephyr runs at the highest implemented exception level.
+	  Disable this when Zephyr runs below the highest physically implemented
+	  exception level, for example as a virtual machine, and firmware or a
+	  hypervisor owns the system-wide counter frequency.
+
 config ARM64_KERNEL_EL2_SUPPORTED
 	bool
 	help
