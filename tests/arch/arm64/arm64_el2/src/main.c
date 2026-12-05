@@ -9,6 +9,25 @@
 #include <kernel_arch_interface.h>
 #include <zephyr/arch/arm64/cpu.h>
 #include <zephyr/drivers/pm_cpu_ops/psci.h>
+#include <zephyr/init.h>
+
+static int el2_gic_initial_mode(void)
+{
+	uint64_t ctlr;
+
+	/* Exercise CPU interface initialization from the opposite EOI mode. */
+	write_sysreg(read_sysreg(ICC_SRE_EL1) | ICC_SRE_ELx_SRE_BIT, ICC_SRE_EL1);
+	barrier_isync_fence_full();
+	ctlr = read_sysreg(ICC_CTLR_EL1) & ~ICC_CTLR_EL1_EOI_MODE;
+	if (!IS_ENABLED(CONFIG_GIC_V3_EOI_MODE)) {
+		ctlr |= ICC_CTLR_EL1_EOI_MODE;
+	}
+	write_sysreg(ctlr, ICC_CTLR_EL1);
+	barrier_isync_fence_full();
+	return 0;
+}
+
+SYS_INIT(el2_gic_initial_mode, EARLY, 0);
 
 extern int arch_page_phys_get(void *virt, uintptr_t *phys);
 
@@ -101,6 +120,18 @@ static void el2_fpu_worker(void *p1, void *p2, void *p3)
 ZTEST(arm64_el2, test_el2_current_el)
 {
 	zassert_equal(GET_EL(read_currentel()), MODE_EL2);
+}
+
+ZTEST(arm64_el2, test_el2_gic_eoi_mode)
+{
+	zassert_equal((read_sysreg(ICC_CTLR_EL1) & ICC_CTLR_EL1_EOI_MODE) != 0U,
+		      IS_ENABLED(CONFIG_GIC_V3_EOI_MODE));
+	for (size_t i = 0; i < 3U; i++) {
+		int64_t before = k_uptime_get();
+
+		k_sleep(K_MSEC(2));
+		zassert_true(k_uptime_get() > before);
+	}
 }
 
 ZTEST(arm64_el2, test_el2_switches_threads_and_handles_timer)

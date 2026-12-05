@@ -15,6 +15,9 @@ common:
 
 tests:
   arch.arm64.el2: {}
+  arch.arm64.el2.split_eoi:
+    extra_configs:
+      - CONFIG_GIC_V3_EOI_MODE=y
   arch.arm64.el2.fpu_sharing:
     extra_configs:
       - CONFIG_FPU=y
