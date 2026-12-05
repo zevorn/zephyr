@@ -24,7 +24,9 @@ ZVisor allocates all VM resources at build time from the Host devicetree:
 * **Static memory partitioning**: Guest RAM and shared memory come from Host
   ``reserved-memory`` regions mapped through ARM64 Stage-2 translation tables.
 * **Minimal virtual platform**: ZVisor emulates an ARM64 GICv3, the
-  architectural virtual timer, and a PSCI 0.2 HVC conduit.
+  architectural virtual timer, a PSCI 0.2 HVC conduit, and
+  ``qemu,ivshmem-flat`` shared memory devices with cross-VM doorbell
+  interrupts.
 * **Static device passthrough**: disabled Host MMIO peripherals without DMA may
   be assigned directly to a VM with one owned level-sensitive physical SPI
   (``vINTID == pINTID``), such as a physical ``arm,pl011`` UART.
@@ -40,7 +42,7 @@ Architecture
 
    Host (Zephyr at EL2)
      ├── Host management / shell / application  (public <zephyr/zvisor/zvisor.h>)
-     ├── ZVisor core (subsys/zvisor/)           (VM/vCPU lifecycle, vaddr, vdev, shell)
+     ├── ZVisor core (subsys/zvisor/)           (VM/vCPU lifecycle, vaddr, vdev, ivshmem, shell)
      └── ARM64 EL2 backend (arch/arm64/core/zvisor/)
            ├── Stage-2 MMU & EL1 context switch
            ├── Virtual GICv3, virtual timer & PSCI 0.2
@@ -133,7 +135,11 @@ before Host EDT evaluation, so Guest hardware nodes inside each VM use native
 Zephyr compatibles and standard Devicetree ``status`` semantics (omitted or
 ``"okay"`` for enabled nodes) without leaking into the Host build. The
 ``zephyr,zvisor-*`` properties on the VM node bind vCPUs, memory, virtual
-devices, and passthrough devices.
+devices, and passthrough devices. To share memory with cross-VM doorbell
+interrupts, declare a ``qemu,ivshmem-flat`` node with
+``reg-names = "mmr", "shmem"``, an optional edge-triggered virtual SPI, and
+list the node in both ``zephyr,zvisor-virtual`` and ``zephyr,zvisor-memory``
+(backing the ``shmem`` window with a shared Host ``reserved-memory`` region).
 To assign a physical peripheral directly to a VM, disable the Host node, add
 the native Guest node (including any Guest-side ``fixed-clock`` provider
 required by its driver), and pair them in ``zephyr,zvisor-passthrough`` (DMA
@@ -282,6 +288,9 @@ Key Kconfig options for the Host image:
 * :kconfig:option:`CONFIG_ZVISOR_VCPU_THREAD_PRIORITY` and
   :kconfig:option:`CONFIG_ZVISOR_VCPU_STACK_SIZE`: control vCPU thread priority
   and stack size.
+* :kconfig:option:`CONFIG_ZVISOR_IVSHMEM_FLAT`: enable the
+  ``qemu,ivshmem-flat`` shared memory and cross-VM doorbell virtual device
+  backend (enabled by default).
 * :kconfig:option:`CONFIG_ZVISOR_SHELL`: enable the ``zvisor`` Host shell
   commands.
 
