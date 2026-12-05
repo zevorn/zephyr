@@ -311,6 +311,9 @@
 /* GICD_TYPER.ESPI [8] */
 #define GICD_TYPER_ESPI_MASK BIT(8)
 
+/* GICD_TYPER.RSS [26] (GICv3.1 range-selected SGIs) */
+#define GICD_TYPER_RSS_MASK BIT(26)
+
 /* GICD_TYPER.IDbits */
 #define GICD_TYPER_IDBITS(typer) ((((typer) >> 19) & 0x1f) + 1)
 

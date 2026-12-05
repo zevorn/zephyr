@@ -10,6 +10,7 @@
 
 #include <zephyr/types.h>
 #include <zephyr/device.h>
+#include <zephyr/spinlock.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
@@ -315,5 +316,14 @@ bool gicv3_rdist_lpi_is_ready(unsigned int cpu_id);
 void its_rdist_map(void);
 void its_rdist_invall(void);
 #endif
+
+/*
+ * Serializes read-modify-write updates of the shared physical distributor
+ * configuration.  It is safe from thread and ISR context.  A vGIC instance
+ * lock may be held while taking this lock, so code holding this lock must
+ * never acquire a vGIC instance lock.
+ */
+k_spinlock_key_t arm_gic_dist_cfg_lock(void);
+void arm_gic_dist_cfg_unlock(k_spinlock_key_t key);
 
 #endif /* ZEPHYR_INCLUDE_DRIVERS_INTC_GICV3_PRIV_H_ */

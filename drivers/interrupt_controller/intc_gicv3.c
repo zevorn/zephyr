@@ -202,6 +202,19 @@ void arm_gic_irq_set_affinity(unsigned int intid, uint64_t mpidr)
 	arm_gic_write_irouter(MPIDR_TO_CORE(mpidr), intid);
 }
 
+/* Serializes physical distributor read-modify-write sequences. */
+static struct k_spinlock gic_dist_cfg_lock;
+
+k_spinlock_key_t arm_gic_dist_cfg_lock(void)
+{
+	return k_spin_lock(&gic_dist_cfg_lock);
+}
+
+void arm_gic_dist_cfg_unlock(k_spinlock_key_t key)
+{
+	k_spin_unlock(&gic_dist_cfg_lock, key);
+}
+
 void arm_gic_irq_set_priority(unsigned int intid, unsigned int prio, uint32_t flags)
 {
 #ifdef CONFIG_GIC_V3_ITS
@@ -235,8 +248,7 @@ void arm_gic_irq_set_priority(unsigned int intid, unsigned int prio, uint32_t fl
 
 	/* Interrupt type config */
 	if (!GIC_IS_SGI(intid)) {
-		static struct k_spinlock gic_dist_cfg_lock;
-		k_spinlock_key_t key = k_spin_lock(&gic_dist_cfg_lock);
+		k_spinlock_key_t key = arm_gic_dist_cfg_lock();
 
 		idx = GIC_IS_ESPI(intid) ? ((intid - GIC_ESPI_START) / GIC_NUM_CFG_PER_REG)
 					 : (intid / GIC_NUM_CFG_PER_REG);
@@ -254,7 +266,7 @@ void arm_gic_irq_set_priority(unsigned int intid, unsigned int prio, uint32_t fl
 			sys_write32(val, ICFGR(base, idx));
 		}
 
-		k_spin_unlock(&gic_dist_cfg_lock, key);
+		arm_gic_dist_cfg_unlock(key);
 	}
 }
 
