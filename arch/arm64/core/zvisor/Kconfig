@@ -67,3 +67,12 @@ config ARM64_VTIMER
 	depends on ARM64
 	help
 	  Provide the virtual ARM timer pending state used by virtualization adapters.
+
+config ARCH_SUPPORTS_ZVISOR
+	bool
+	default y
+	depends on ARM64_VCPU_SUPPORTED
+	depends on GEN_SW_ISR_TABLE
+	help
+	  The ARM64 architecture provides the execution support required by
+	  ZVisor for the current platform and kernel configuration.

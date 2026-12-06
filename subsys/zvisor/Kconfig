@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig ZVISOR
+	bool "Zephyr Hypervisor Support [EXPERIMENTAL]"
+	depends on MULTITHREADING && NUM_PREEMPT_PRIORITIES > 0
+	depends on SMP
+	depends on SCHED_CPU_MASK_PIN_ONLY
+	depends on ARCH_SUPPORTS_ZVISOR
+	depends on TIMEOUT_64BIT
+	select EVENTS
+	select EXPERIMENTAL
+	help
+	  Enable the hypervisor core and the selected architecture's execution
+	  backend.
