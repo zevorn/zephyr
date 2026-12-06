@@ -29,7 +29,8 @@ config ARM64_VCPU_SUPPORTED
 	depends on !ARM_BTI
 
 config ARM64_VCPU
-	bool "ARM64 EL1 vCPU entry and exit [EXPERIMENTAL]"
+	bool "ARM64 EL1 vCPU entry and exit [EXPERIMENTAL]" if !ZVISOR_ARM64
+	default y if ZVISOR_ARM64
 	depends on ARM64_VCPU_SUPPORTED
 	select EXPERIMENTAL
 	select GIC_V3_EOI_MODE
@@ -63,7 +64,8 @@ config ARM64_VCPU_NESTED_FP_SLOTS
 endif # ARM64_VCPU
 
 config ARM64_VTIMER
-	bool "Virtual ARM architectural timer state"
+	bool "Virtual ARM architectural timer state" if !ZVISOR_ARM64
+	default y if ZVISOR_ARM64
 	depends on ARM64
 	help
 	  Provide the virtual ARM timer pending state used by virtualization adapters.
@@ -76,3 +78,32 @@ config ARCH_SUPPORTS_ZVISOR
 	help
 	  The ARM64 architecture provides the execution support required by
 	  ZVisor for the current platform and kernel configuration.
+
+config ZVISOR_ARM64
+	bool
+	depends on ZVISOR && ARCH_SUPPORTS_ZVISOR
+	default y
+
+if ZVISOR_ARM64
+
+config ZVISOR_ARM64_STAGE2_MAX_TABLES
+	int "Maximum Stage-2 translation tables per VM"
+	default 16
+	range 2 1024
+	help
+	  Number of static Stage-2 translation tables allocated for each VM.
+	  Must be at least ARM64_STAGE2_ROOT_TABLES (for example, 2 for 40-bit
+	  PA and 8 for 42-bit PA with 4 KiB pages) plus the child tables needed
+	  to map the VM's RAM and passthrough MMIO regions.
+
+parent-module = ZVISOR
+
+module = ZVISOR_ARM64
+module-str = zvisor_arm64
+source "subsys/logging/Kconfig.template.log_config_inherit"
+
+module = ZVISOR_ARM64_PSCI
+module-str = zvisor_arm64_psci
+source "subsys/logging/Kconfig.template.log_config_inherit"
+
+endif # ZVISOR_ARM64

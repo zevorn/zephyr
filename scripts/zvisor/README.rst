@@ -32,8 +32,10 @@ The build pipeline runs in three stages:
    saves the unpruned tree in ``zvisor/zephyr.zvisor.dts`` for Sysbuild variants,
    and removes the containers. ``gen_edt.py`` resolves the declarations against the
    remaining Host EDT and writes ``zvisor/zvisor.json`` before Kconfig runs.
-#. ``gen_defines.py`` reads only ``zvisor.json`` and emits sizing macros in
-   ``zvisor_generated.h`` and VM descriptors in ``zvisor_vms.inc``.
+#. When ``CONFIG_ZVISOR=y``, ``gen_defines.py`` reads only ``zvisor.json`` and emits sizing macros
+   in ``zvisor_generated.h`` and VM descriptors in ``zvisor_vms.inc``.
+   The core subsystem (``vm_dt.c``, ``vm.c``) and architecture backend (``arm64.c``, ``mmio.c``,
+   ``stage2.c``) enforce Kconfig, resource, and hardware limits directly.
 #. A Zephyr Guest builds with the ``zvisor_vm`` board DTS. Put hardware differences in the
    application's ``boards/zvisor_vm.overlay``, driver bindings in ``dts/bindings``, and
    configuration settings in ``prj.conf``. Sysbuild builds the Guest with
