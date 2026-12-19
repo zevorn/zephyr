@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+# Non-secure EL1 Guest; the Host owns the counter frequency
+CONFIG_ARMV8_A_NS=y
+CONFIG_ARM_MMU=n
+CONFIG_FPU=n
+CONFIG_ARM64_SET_CNTFRQ_EL0=n
+
+# The Host loads the image into Guest RAM
+CONFIG_XIP=n
+CONFIG_FLASH_SIZE=0

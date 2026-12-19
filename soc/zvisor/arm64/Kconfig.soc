@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+config SOC_SERIES_ZVISOR_ARM64
+	bool
+	select SOC_FAMILY_ZVISOR
+	help
+	  Enable support for ZVisor ARM64 virtual SoCs.
+
+config SOC_SERIES
+	default "arm64" if SOC_SERIES_ZVISOR_ARM64
+
+config SOC_ZVISOR_ARM64
+	bool
+	select SOC_SERIES_ZVISOR_ARM64
+	help
+	  ARM64 virtual machine provided by the ZVisor hypervisor, as seen by
+	  a Guest running at EL1.
+
+config SOC
+	default "zvisor_arm64" if SOC_ZVISOR_ARM64
