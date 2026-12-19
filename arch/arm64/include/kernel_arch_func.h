@@ -30,6 +30,9 @@ extern "C" {
 
 #ifndef _ASMLANGUAGE
 
+/** GIC software interrupt shared by scheduler IPIs and vCPU wakeups. */
+#define SGI_SCHED_IPI 0U
+
 static ALWAYS_INLINE void arch_kernel_init(void)
 {
 	soc_per_core_init_hook();

@@ -96,8 +96,8 @@ GEN_ABSOLUTE_SYM(__z_arm64_fp_context_sve_p_regs_OFFSET,
 	offsetof(struct z_arm64_fp_context, sve.p_regs));
 GEN_ABSOLUTE_SYM(__z_arm64_fp_context_sve_ffr_OFFSET,
 	offsetof(struct z_arm64_fp_context, sve.ffr));
-#endif
-#endif
+#endif /* CONFIG_ARM64_SVE */
+#endif /* CONFIG_FPU_SHARING */
 
 GEN_ABS_SYM_END
 

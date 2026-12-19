@@ -30,6 +30,14 @@
  */
 static ALWAYS_INLINE bool mmu_is_enabled(void)
 {
+	/* The kernel may run at EL2 with EL1 still disabled, so read the
+	 * control register that actually governs the current translation
+	 * regime.
+	 */
+	if (IS_ENABLED(CONFIG_ARM64_KERNEL_EL2)) {
+		return (read_sctlr_el2() & SCTLR_M_BIT) != 0U;
+	}
+
 	return (read_sctlr_el1() & SCTLR_M_BIT) != 0U;
 }
 

@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <errno.h>
+
 #include <kernel_internal.h>
 #include <zephyr/arch/cache.h>
 #include <zephyr/devicetree.h>
@@ -52,7 +54,8 @@ void __weak z_arm64_el1_plat_init(void)
 void z_arm64_el_highest_init(void)
 {
 	/* Only the highest EL can set CNTFRQ_EL0: skip it when the rate is unknown */
-	if (is_el_highest_implemented() && (CNTFRQ_HZ != 0)) {
+	if (IS_ENABLED(CONFIG_ARM64_SET_CNTFRQ_EL0) && is_el_highest_implemented() &&
+	    (CNTFRQ_HZ != 0)) {
 		write_cntfrq_el0(CNTFRQ_HZ);
 	}
 
@@ -60,7 +63,6 @@ void z_arm64_el_highest_init(void)
 
 	barrier_isync_fence_full();
 }
-
 
 #if !defined(CONFIG_ARMV8_R)
 enum el3_next_el {
@@ -166,9 +168,18 @@ void z_arm64_el3_init(void)
 }
 #endif /* CONFIG_ARMV8_R */
 
+#ifdef CONFIG_ARM_PAC
+__attribute__((target("branch-protection=none")))
+#endif
 void z_arm64_el2_init(void)
 {
 	uint64_t reg;
+
+#ifdef CONFIG_ARM64_KERNEL_EL2
+	/* The kernel keeps executing at EL2. */
+	write_vbar_el2((uint64_t)_vector_table);
+	barrier_isync_fence_full();
+#endif
 
 	reg = read_sctlr_el2();
 #ifdef CONFIG_ARM64_BOOT_DISABLE_DCACHE
@@ -210,6 +221,15 @@ void z_arm64_el2_init(void)
 	 * Clear FMO bit: Physical FIQ interrupts are not taken to EL2.
 	 */
 	reg &= ~(HCR_FMO_BIT | HCR_IMO_BIT | HCR_AMO_BIT | HCR_TGE_BIT);
+#ifdef CONFIG_ARM64_KERNEL_EL2
+	/*
+	 * The EL2 kernel uses the non-VHE EL2 register model. Physical IRQs
+	 * and SErrors must be routed to EL2 instead of a lower exception level.
+	 * Stage-2 translation is deliberately not enabled by the EL2 kernel.
+	 */
+	reg &= ~(HCR_VM_BIT | HCR_E2H_BIT);
+	reg |= HCR_IMO_BIT | HCR_AMO_BIT;
+#endif
 	reg |= HCR_RW_BIT;		/* EL1 Execution state is AArch64 */
 
 #ifdef CONFIG_ARM_PAC
@@ -220,28 +240,28 @@ void z_arm64_el2_init(void)
 	write_hcr_el2(reg);
 
 	reg = 0U;			/* RES0 */
-	reg |= CPTR_EL2_RES1;		/* RES1 */
-	reg &= ~(CPTR_TFP_BIT |		/* Do not trap SVE, SIMD and FP */
-		 CPTR_TCPAC_BIT |	/* Do not trap CPACR_EL1 accesses */
-		 CPTR_EL2_TZ_BIT);	/* Do not trap SVE to EL2 */
+	reg |= CPTR_EL2_RES1 |		/* RES1 */
+	       CPTR_EL2_TZ_BIT;		/* Trap SVE (RES1 when SVE is absent) */
+	reg &= ~(CPTR_TFP_BIT |		/* Do not trap SIMD and FP */
+		 CPTR_TCPAC_BIT);	/* Do not trap CPACR_EL1 accesses */
 #ifdef CONFIG_ARM64_SVE
 	/* Enable SVE for EL1 and EL0 if SVE is implemented */
 	if (is_sve_implemented()) {
 		/*
 		 * In non-VHE CPTR_EL2, SVE trapping is controlled by the TZ
-		 * bit (bit 8) which was already cleared above.  Bits [17:16]
-		 * (ZEN) are RES0 in non-VHE mode and must not be set.
+		 * bit (bit 8). Bits [17:16] (ZEN) are RES0 in non-VHE mode
+		 * and must not be set.
 		 *
 		 * Match the Linux kernel sequence (el2_setup.h): write
-		 * CPTR_EL2 with TZ=0, ISB, then set ZCR_EL2 for full
-		 * vector length.
+		 * CPTR_EL2 with TZ=0, ISB, then set ZCR_EL2 for the
+		 * configured vector length.
 		 */
+		reg &= ~CPTR_EL2_TZ_BIT;
 		write_cptr_el2(reg);
 		barrier_isync_fence_full();
 
-		/* Initialize ZCR_EL2 for full SVE vector length */
-		/* ZCR_EL2.LEN = 0x1ff means full hardware vector length */
-		write_zcr_el2(0x1ff);
+		/* Initialize ZCR_EL2 SVE vector length */
+		write_zcr_el2((CONFIG_ARM64_SVE_VL_MAX / 16) - 1);
 	} else {
 		write_cptr_el2(reg);
 	}
@@ -267,6 +287,15 @@ void z_arm64_el2_init(void)
 	 * Enable this if/when we use the hypervisor timer.
 	 * write_cnthp_cval_el2(~(uint64_t)0);
 	 */
+
+#ifdef CONFIG_ARM64_KERNEL_EL2
+	if (IS_ENABLED(CONFIG_ARM_BTI)) {
+		reg = read_sctlr_el2();
+		reg |= SCTLR_BT1_BIT;
+		write_sctlr_el2(reg);
+		barrier_isync_fence_full();
+	}
+#endif
 
 	z_arm64_el2_plat_init();
 

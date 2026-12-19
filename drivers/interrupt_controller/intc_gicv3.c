@@ -82,25 +82,27 @@ static inline mem_addr_t gic_get_rdist(void)
 	return gic_rdists[arch_curr_cpu()->id];
 }
 
+void arm_gic_dist_wait_rwp(void)
+{
+	while ((sys_read32(GICD_CTLR) & BIT(GICD_CTLR_RWP)) != 0U) {
+		;
+	}
+}
+
 /*
  * Wait for register write pending
  * TODO: add timed wait
  */
 static int gic_wait_rwp(uint32_t intid)
 {
-	uint32_t rwp_mask;
-	mem_addr_t base;
-
 	if (intid < GIC_SPI_INT_BASE) {
-		base = (gic_get_rdist() + GICR_CTLR);
-		rwp_mask = BIT(GICR_CTLR_RWP);
-	} else {
-		base = GICD_CTLR;
-		rwp_mask = BIT(GICD_CTLR_RWP);
-	}
+		mem_addr_t base = gic_get_rdist() + GICR_CTLR;
 
-	while (sys_read32(base) & rwp_mask) {
-		;
+		while ((sys_read32(base) & BIT(GICR_CTLR_RWP)) != 0U) {
+			;
+		}
+	} else {
+		arm_gic_dist_wait_rwp();
 	}
 
 	return 0;
@@ -202,6 +204,19 @@ void arm_gic_irq_set_affinity(unsigned int intid, uint64_t mpidr)
 	arm_gic_write_irouter(MPIDR_TO_CORE(mpidr), intid);
 }
 
+/* Serializes physical distributor read-modify-write sequences. */
+static struct k_spinlock gic_dist_cfg_lock;
+
+k_spinlock_key_t arm_gic_dist_cfg_lock(void)
+{
+	return k_spin_lock(&gic_dist_cfg_lock);
+}
+
+void arm_gic_dist_cfg_unlock(k_spinlock_key_t key)
+{
+	k_spin_unlock(&gic_dist_cfg_lock, key);
+}
+
 void arm_gic_irq_set_priority(unsigned int intid, unsigned int prio, uint32_t flags)
 {
 #ifdef CONFIG_GIC_V3_ITS
@@ -235,8 +250,7 @@ void arm_gic_irq_set_priority(unsigned int intid, unsigned int prio, uint32_t fl
 
 	/* Interrupt type config */
 	if (!GIC_IS_SGI(intid)) {
-		static struct k_spinlock gic_dist_cfg_lock;
-		k_spinlock_key_t key = k_spin_lock(&gic_dist_cfg_lock);
+		k_spinlock_key_t key = arm_gic_dist_cfg_lock();
 
 		idx = GIC_IS_ESPI(intid) ? ((intid - GIC_ESPI_START) / GIC_NUM_CFG_PER_REG)
 					 : (intid / GIC_NUM_CFG_PER_REG);
@@ -254,7 +268,7 @@ void arm_gic_irq_set_priority(unsigned int intid, unsigned int prio, uint32_t fl
 			sys_write32(val, ICFGR(base, idx));
 		}
 
-		k_spin_unlock(&gic_dist_cfg_lock, key);
+		arm_gic_dist_cfg_unlock(key);
 	}
 }
 
@@ -411,6 +425,15 @@ void arm_gic_eoi(unsigned int intid)
 
 	/* (AP -> Pending) Or (Active -> Inactive) or (AP to AP) nested case */
 	write_sysreg(intid, ICC_EOIR1_EL1);
+#ifdef CONFIG_GIC_V3_EOI_MODE
+	/*
+	 * EOImode=1 leaves deactivation to software; LPIs have no active state
+	 * and writing an LPI INTID to ICC_DIR_EL1 is UNPREDICTABLE.
+	 */
+	if (intid < GIC_LPI_INT_BASE) {
+		write_sysreg(intid, ICC_DIR_EL1);
+	}
+#endif
 }
 
 void gic_raise_sgi(unsigned int sgi_id, uint64_t target_aff, uint16_t target_list)
@@ -614,6 +637,19 @@ static void gicv3_cpuif_init(void)
 	}
 
 	write_sysreg(GIC_IDLE_PRIO, ICC_PMR_EL1);
+
+#ifdef CONFIG_ARM64_KERNEL_EL2
+	{
+		uint64_t ctlr = read_sysreg(ICC_CTLR_EL1);
+
+		/* Match the compiled EOI path regardless of the firmware's mode. */
+		ctlr &= ~ICC_CTLR_EL1_EOI_MODE;
+		if (IS_ENABLED(CONFIG_GIC_V3_EOI_MODE)) {
+			ctlr |= ICC_CTLR_EL1_EOI_MODE;
+		}
+		write_sysreg(ctlr, ICC_CTLR_EL1);
+	}
+#endif
 
 	/* Allow group1 interrupts */
 	write_sysreg(1, ICC_IGRPEN1_EL1);

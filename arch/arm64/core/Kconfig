@@ -208,11 +208,13 @@ config WAIT_AT_RESET_VECTOR
 
 config ARM64_SAFE_EXCEPTION_STACK
 	bool
+	depends on !ARM64_KERNEL_EL2
 	help
 	  The safe exception stack is used for checking whether the kernel stack
 	  overflows during the exception happens from EL1. This stack is not
 	  used for user stack overflow checking, because kernel stack support
-	  the checking work.
+	  the checking work. It is not supported with ARM64_KERNEL_EL2, whose
+	  exception entry uses SP_EL2 instead of the EL1 safe stack path.
 
 config ARM64_SAFE_EXCEPTION_STACK_SIZE
 	int "The stack size of the safe exception stack"
@@ -235,6 +237,7 @@ config ARM64_STACK_PROTECTION
 	bool
 	default y if HW_STACK_PROTECTION
 	depends on ARM_MPU
+	depends on !ARM64_KERNEL_EL2
 	select THREAD_STACK_INFO
 	select ARM64_SAFE_EXCEPTION_STACK
 	help
@@ -263,7 +266,7 @@ config ARMV8_A
 	bool
 	select ATOMIC_OPERATIONS_BUILTIN
 	select CPU_HAS_MMU
-	select ARCH_HAS_USERSPACE if ARM_MMU
+	select ARCH_HAS_USERSPACE if ARM_MMU && !ARM64_KERNEL_EL2
 	select ARCH_HAS_NOCACHE_MEMORY_SUPPORT if ARM_MMU
 	help
 	  This option signifies the use of an ARMv8-A processor
@@ -284,7 +287,7 @@ config ARMV9_A
 	bool
 	select ATOMIC_OPERATIONS_BUILTIN
 	select CPU_HAS_MMU
-	select ARCH_HAS_USERSPACE if ARM_MMU
+	select ARCH_HAS_USERSPACE if ARM_MMU && !ARM64_KERNEL_EL2
 	select ARCH_HAS_NOCACHE_MEMORY_SUPPORT if ARM_MMU
 	imply ARM64_SVE if FPU_SHARING
 	help
@@ -349,6 +352,47 @@ config ARM64_SET_VMPIDR_EL2
 	  This is the value returned by EL1 reads of MPIDR_EL1.
 	  This register may already be set by bootloader at the EL2 stage, if
 	  not, Zephyr should set it.
+
+config ARM64_SET_CNTFRQ_EL0
+	bool "Set CNTFRQ_EL0 at the highest implemented exception level"
+	default y
+	help
+	  Program CNTFRQ_EL0 during reset when Zephyr runs at the highest
+	  implemented exception level. The frequency comes from the
+	  timebase-frequency property of the cpus/cpu@0 devicetree node, falling
+	  back to CONFIG_SYS_CLOCK_HW_CYCLES_PER_SEC when that property is
+	  absent; the write is skipped when neither gives a non-zero value.
+	  Disable this when Zephyr runs below the highest physically implemented
+	  exception level, for example as a virtual machine, and firmware or a
+	  hypervisor owns the system-wide counter frequency. With it disabled and
+	  CONFIG_TIMER_READS_ITS_FREQUENCY_AT_RUNTIME=y, firmware or a hypervisor
+	  must leave a valid non-zero CNTFRQ_EL0 behind, which the timer driver
+	  reads as the counter frequency.
+
+config ARM64_KERNEL_EL2_SUPPORTED
+	bool
+	help
+	  The platform boot contract guarantees that Zephyr enters at EL2 or at
+	  an exception level from which the architecture reset path can enter
+	  EL2. Platforms must select this before enabling ARM64_KERNEL_EL2.
+
+config ARM64_KERNEL_EL2
+	bool "Run Zephyr kernel at EL2 [EXPERIMENTAL]"
+	depends on ARM64_KERNEL_EL2_SUPPORTED
+	depends on ARM_MMU
+	depends on CPU_CORTEX_A
+	depends on MMU_PAGE_SIZE = 0x1000
+	depends on !ARM_PAC
+	select EXPERIMENTAL
+	help
+	  Keep the Zephyr kernel at non-VHE EL2 after reset. This is intended for
+	  Zephyr based hypervisor bring-up where Zephyr owns the CPU
+	  virtualization state and guest operating systems run at lower
+	  exception levels.
+
+	  This option does not provide stage-2 translation or guest entry by
+	  itself. Architecture backends still need to implement those pieces
+	  before a guest can run.
 
 if ARM_MMU
 

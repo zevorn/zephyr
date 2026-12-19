@@ -15,12 +15,21 @@
 #ifndef _ASMLANGUAGE
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <zephyr/toolchain.h>
 
 extern void *_vector_table[];
 extern void __start(void);
 extern void z_arm64_mm_init(bool is_primary_core);
 extern FUNC_NORETURN void arch_secondary_cpu_init(void);
+
+#ifdef CONFIG_SMP
+/* Logical CPU lookup implemented next to the SMP CPU map. */
+int arch_cpu_smp_phys_to_logical(uint64_t phys, unsigned int *cpu);
+#endif
+
+/* Return the active secondary boot stack range [base, top) if valid. */
+bool arm64_cpu_boot_stack_range(uintptr_t *base, uintptr_t *top);
 
 #endif /* _ASMLANGUAGE */
 

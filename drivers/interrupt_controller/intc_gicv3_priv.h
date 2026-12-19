@@ -10,6 +10,7 @@
 
 #include <zephyr/types.h>
 #include <zephyr/device.h>
+#include <zephyr/spinlock.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 
@@ -28,6 +29,13 @@
 #define GIC_BASER_SHARE_NO         0x0UL /* Non-shareable */
 #define GIC_BASER_SHARE_INNER      0x1UL /* Inner Shareable */
 #define GIC_BASER_SHARE_OUTER      0x2UL /* Outer Shareable */
+
+/* GICD header register offsets from GIC_DIST_BASE */
+#define GIC_DIST_CTLR    0x0000U
+#define GIC_DIST_TYPER   0x0004U
+#define GIC_DIST_IIDR    0x0008U
+#define GIC_DIST_TYPER2  0x000cU
+#define GIC_DIST_STATUSR 0x0010U
 
 /* SGI base is at 64K offset from Redistributor */
 #define GICR_SGI_BASE_OFF 0x10000
@@ -315,5 +323,15 @@ bool gicv3_rdist_lpi_is_ready(unsigned int cpu_id);
 void its_rdist_map(void);
 void its_rdist_invall(void);
 #endif
+
+/*
+ * Serializes read-modify-write updates of the shared physical distributor
+ * configuration.  It is safe from thread and ISR context.  A vGIC instance
+ * lock may be held while taking this lock, so code holding this lock must
+ * never acquire a vGIC instance lock.
+ */
+k_spinlock_key_t arm_gic_dist_cfg_lock(void);
+void arm_gic_dist_cfg_unlock(k_spinlock_key_t key);
+void arm_gic_dist_wait_rwp(void);
 
 #endif /* ZEPHYR_INCLUDE_DRIVERS_INTC_GICV3_PRIV_H_ */

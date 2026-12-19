@@ -11,6 +11,7 @@
 
 #include <zephyr/arch/arm64/cpu.h>
 #include <stdint.h>
+#include <zephyr/toolchain.h>
 
 /** @cond INTERNAL_HIDDEN */
 
@@ -61,12 +62,14 @@ MAKE_REG_HELPER(clidr_el1);
 MAKE_REG_HELPER(cntfrq_el0);
 MAKE_REG_HELPER(cnthctl_el2);
 MAKE_REG_HELPER(cnthp_ctl_el2);
+MAKE_REG_HELPER(cnthp_cval_el2);
 MAKE_REG_HELPER(cnthps_ctl_el2);
 MAKE_REG_HELPER(cntv_ctl_el0)
 MAKE_REG_HELPER(cntv_cval_el0)
 MAKE_REG_HELPER(cntp_cval_el0)
 MAKE_REG_HELPER(cntps_cval_el1)
 MAKE_REG_HELPER(cntvct_el0);
+MAKE_REG_HELPER(cntpct_el0);
 MAKE_REG_HELPER(cntvoff_el2);
 MAKE_REG_HELPER(currentel);
 MAKE_REG_HELPER(csselr_el1);
@@ -75,6 +78,7 @@ MAKE_REG_HELPER(hcr_el2);
 MAKE_REG_HELPER(id_aa64pfr0_el1);
 MAKE_REG_HELPER(id_aa64pfr1_el1);
 MAKE_REG_HELPER(id_aa64mmfr0_el1);
+MAKE_REG_HELPER(id_aa64mmfr1_el1);
 MAKE_REG_HELPER(id_aa64isar0_el1);
 MAKE_REG_HELPER(id_aa64isar1_el1);
 MAKE_REG_HELPER(id_aa64isar2_el1);
@@ -86,6 +90,8 @@ MAKE_REG_HELPER(scr_el3);
 MAKE_REG_HELPER(tpidrro_el0);
 MAKE_REG_HELPER(tpidr_el1);
 MAKE_REG_HELPER(vmpidr_el2);
+MAKE_REG_HELPER(vtcr_el2);
+MAKE_REG_HELPER(vttbr_el2);
 MAKE_REG_HELPER(sp_el0);
 
 MAKE_REG_HELPER_EL123(actlr)
