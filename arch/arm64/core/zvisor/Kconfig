@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+config ARM64_STAGE2
+	bool "ARM64 Stage-2 translation [EXPERIMENTAL]" if !ARM64_VCPU
+	default y if ARM64_VCPU
+	depends on ARM64_KERNEL_EL2
+	depends on ARM64_PAGE_SIZE_4KB
+	select EXPERIMENTAL
+	help
+	  Enable Stage-2 translation, which maps Guest intermediate physical
+	  addresses to Host physical addresses. Stage-2 tables isolate Guest
+	  memory from the Host and from other Guests.
+
+config ARM64_VCPU_SUPPORTED
+	bool
+	default y
+	depends on ARM64_KERNEL_EL2 && ARM64_PAGE_SIZE_4KB && GIC_V3
+	depends on MULTITHREADING
+	depends on !USERSPACE
+	depends on FPU_SHARING
+	depends on !ARM64_SVE
+	depends on !ARM_PAC
+	depends on !ARM_BTI
+
+config ARM64_VCPU
+	bool "ARM64 EL1 vCPU entry and exit [EXPERIMENTAL]"
+	depends on ARM64_VCPU_SUPPORTED
+	select EXPERIMENTAL
+	select GIC_V3_EOI_MODE
+	select GIC_V3_VIRT
+	help
+	  Run AArch64 vCPUs at EL1 from the EL2 kernel: preserve the context of
+	  one vCPU across entry and a hardware exit. The caller supplies its
+	  initial registers and finalized Stage-2 context and runs it on the
+	  assigned physical CPU. AArch32 vCPUs and nested virtualization are
+	  not supported.
+
+	  The Host uses lazy FPU sharing across exceptions and thread switches.
+	  The Guest loads its FP/SIMD context on first use after each entry.
+
+config ARM64_VTIMER
+	bool "Virtual ARM architectural timer state"
+	depends on ARM64
+	help
+	  Provide the virtual ARM timer pending state used by virtualization adapters.

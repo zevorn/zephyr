@@ -19,6 +19,9 @@
 _ASM_FILE_PROLOGUE
 
 GDATA(_sw_isr_table)
+#ifdef CONFIG_ARM64_VCPU
+GDATA(_thread_dummy)
+#endif
 
 /*
  * Wrapper around ISRs when inserted in software ISR table
@@ -32,6 +35,12 @@ GDATA(_sw_isr_table)
 GTEXT(_isr_wrapper)
 SECTION_FUNC(TEXT, _isr_wrapper)
 
+#ifdef CONFIG_ARM64_VCPU
+	/* Only a caller with a pre-acknowledged INTID supplies an ESF in x3. */
+	mov	x3, xzr
+GTEXT(z_arm64_irq_enter)
+z_arm64_irq_enter:
+#endif
 	/* ++_current_cpu->nested to be checked by arch_is_in_isr() */
 	get_cpu	x0
 	ldr	w1, [x0, #___cpu_t_nested_OFFSET]
@@ -49,6 +58,10 @@ SECTION_FUNC(TEXT, _isr_wrapper)
 	str	x1, [x0, #_cpu_offset_to_current_stack_limit]
 #endif
 1:
+#ifdef CONFIG_ARM64_VCPU
+	/* Keep the caller's ESF alongside the IAR across tracing and the ISR. */
+	stp	xzr, x3, [sp, #-16]!
+#endif
 #ifdef CONFIG_SCHED_THREAD_USAGE
 	bl	z_sched_usage_stop
 #endif
@@ -57,6 +70,16 @@ SECTION_FUNC(TEXT, _isr_wrapper)
 	bl	sys_trace_isr_enter
 #endif
 
+#ifdef CONFIG_ARM64_VCPU
+#if defined(CONFIG_SCHED_THREAD_USAGE) || defined(CONFIG_TRACING)
+	ldr	x3, [sp, #8]
+#endif
+	cbz	x3, .Lack_irq
+	ldr	w0, [x3, #___esf_t_x0_x1_OFFSET]
+	str	x0, [sp]
+	b	.Ldispatch_irq
+.Lack_irq:
+#endif
 	/* Get active IRQ number from the interrupt controller */
 #if !defined(CONFIG_ARM_CUSTOM_INTERRUPT_CONTROLLER)
 	bl	arm_gic_get_active
@@ -65,8 +88,13 @@ SECTION_FUNC(TEXT, _isr_wrapper)
 #endif /* !CONFIG_ARM_CUSTOM_INTERRUPT_CONTROLLER */
 
 	/* Preserve original IAR value */
+#ifdef CONFIG_ARM64_VCPU
+	str	x0, [sp]
+#else
 	str	x0, [sp, #-16]!
+#endif
 
+.Ldispatch_irq:
 #if CONFIG_GIC_VER == 2 && defined(CONFIG_SMP)
 	/* Mask out GICC_IAR.CPUID [12:10] */
 	bic	x0, x0, #0x1c00
@@ -106,7 +134,7 @@ oob:
 spurious_continue:
 
 	/* Retrieve original IAR value */
-	ldr	x0, [sp], #16
+	ldr	x0, [sp]
 
 	/* Signal end-of-interrupt */
 #if !defined(CONFIG_ARM_CUSTOM_INTERRUPT_CONTROLLER)
@@ -115,12 +143,24 @@ spurious_continue:
 	bl	z_soc_irq_eoi
 #endif /* !CONFIG_ARM_CUSTOM_INTERRUPT_CONTROLLER */
 
+.Lirq_exit:
 #ifdef CONFIG_TRACING
 	bl	sys_trace_isr_exit
+#endif
+#ifdef CONFIG_ARM64_VCPU
+	ldp	xzr, x3, [sp], #16
+	b	.Lirq_leave
+#else
+	add	sp, sp, #16
 #endif
 
 GTEXT(z_arm64_irq_done)
 z_arm64_irq_done:
+#ifdef CONFIG_ARM64_VCPU
+	/* IRQ offload also returns here, without a saved IAR. */
+	mov	x3, xzr
+.Lirq_leave:
+#endif
 	/* if (--_current_cpu->nested != 0) exit */
 	get_cpu	x0
 	ldr	w1, [x0, #___cpu_t_nested_OFFSET]
@@ -128,12 +168,25 @@ z_arm64_irq_done:
 	str	w1, [x0, #___cpu_t_nested_OFFSET]
 	bne	exit
 
-	/* No more nested: retrieve the task's stack. */
-	ldr	x1, [sp]
-	mov	sp, x1
-
-	/* retrieve pointer to the current thread */
 	ldr	x1, [x0, #___cpu_t_current_OFFSET]
+#ifdef CONFIG_ARM64_VCPU
+	cbz	x3, .Lrestore_sp
+	/* An aborted caller has no valid ESF. Switch away on the IRQ stack. */
+	ldr	x2, =_thread_dummy
+	cmp	x1, x2
+	b.eq	.Lschedule
+#ifdef CONFIG_SCHED_THREAD_USAGE
+	mov	x0, x1
+	bl	z_sched_usage_start
+	get_cpu	x0
+	ldr	x1, [x0, #___cpu_t_current_OFFSET]
+	ldr	x3, [sp]
+#endif
+.Lrestore_sp:
+#endif
+	/* No more nested: retrieve the task's stack. */
+	ldr	x2, [sp]
+	mov	sp, x2
 
 #if defined(CONFIG_ARM64_SAFE_EXCEPTION_STACK)
 	/* arch_curr_cpu()->arch.current_stack_limit = thread->arch.stack_limit */
@@ -141,6 +194,10 @@ z_arm64_irq_done:
 	str	x2, [x0, #_cpu_offset_to_current_stack_limit]
 #endif
 
+#ifdef CONFIG_ARM64_VCPU
+	cbnz	x3, exit
+.Lschedule:
+#endif
 	/*
 	 * Get next thread to schedule with z_get_next_switch_handle().
 	 * We pass it a NULL as we didn't save the whole thread context yet.
@@ -164,4 +221,3 @@ exit:
 	bl	z_check_stack_sentinel
 #endif
 	b	z_arm64_exit_exc
-

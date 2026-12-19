@@ -235,12 +235,19 @@ SECTION_SUBSEC_FUNC(exc_vector_table,_vector_table_section,_vector_table)
 
 	/* Lower EL using AArch64 / Synchronous */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_sync_exit
+#else
 	z_arm64_enter_exc x0, x1, el0
 	b	z_arm64_sync_exc
 	.cfi_endproc
+#endif
 
 	/* Lower EL using AArch64 / IRQ */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_irq_exit
+#else
 	z_arm64_enter_exc x0, x1, el0
 #ifdef CONFIG_GEN_SW_ISR_TABLE
 	b 	_isr_wrapper
@@ -248,32 +255,76 @@ SECTION_SUBSEC_FUNC(exc_vector_table,_vector_table_section,_vector_table)
 	b	z_irq_spurious
 #endif
 	.cfi_endproc
+#endif
 
 	/* Lower EL using AArch64 / FIQ */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_fiq_exit
+#else
 	b	.
+#endif
 
 	/* Lower EL using AArch64 / SError */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_serror_exit
+#else
 	z_arm64_enter_exc x0, x1, el0
 	b	z_arm64_serror
 	.cfi_endproc
+#endif
 
 	/* Lower EL using AArch32 / Synchronous */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_sync_exit
+#else
 	b	.
+#endif
 
 	/* Lower EL using AArch32 / IRQ */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_irq_exit
+#else
 	b	.
+#endif
 
 	/* Lower EL using AArch32 / FIQ */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_fiq_exit
+#else
 	b	.
+#endif
 
 	/* Lower EL using AArch32 / SError */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_serror_exit
+#else
 	b	.
+#endif
+
+#if defined(CONFIG_ARM64_VCPU) && defined(CONFIG_GEN_SW_ISR_TABLE)
+/*
+ * A Host interrupt won the race with a routed Guest IRQ. Enter as for a
+ * hardware IRQ, with the acknowledged INTID in the frame's x0 slot.
+ */
+GTEXT(z_arm64_irq_dispatch)
+SECTION_FUNC(TEXT, z_arm64_irq_dispatch)
+	mrs	x1, daif
+	msr	daifset, #(DAIFSET_IRQ_BIT)
+	mrs	x2, CurrentEL
+	mrs	x3, SPSel
+	orr	x1, x1, x2
+	orr	x1, x1, x3
+	z_arm64_enter_exc x0, x1, el1, from_call=1
+	mov	x3, sp
+	b	z_arm64_irq_enter
+	.cfi_endproc
+#endif
 
 #if defined(CONFIG_DEBUG_COREDUMP_SMP_FREEZE_CPUS) && defined(CONFIG_EXTRA_EXCEPTION_INFO)
 /*

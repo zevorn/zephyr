@@ -171,7 +171,7 @@ config ISR_STACK_SIZE
 	default 4096
 
 config TEST_EXTRA_STACK_SIZE
-	default 4096 if FPU_SHARING
+	default 4096 if FPU_SHARING || ARM64_VCPU
 	default 2048
 
 config SYSTEM_WORKQUEUE_STACK_SIZE
@@ -563,5 +563,6 @@ config ARM64_RNG
 	  extension.
 
 source "arch/arm64/core/Kconfig.pmu"
+rsource "zvisor/Kconfig"
 
 endif # CPU_CORTEX_A || CPU_AARCH64_CORTEX_R
