@@ -24,3 +24,10 @@ if(CONFIG_ARM64_VCPU)
     sysreg.c
   )
 endif()
+
+zephyr_library_sources_ifdef(CONFIG_ZVISOR_ARM64
+  arm64.c
+  trap.c
+  mmio.c
+  psci.c
+)
